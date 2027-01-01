@@ -223,6 +223,10 @@ class DyldClosureReaderTests(unittest.TestCase):
         with self.assertRaisesRegex(ClosureFormatError, "no first chain entry"):
             decode_selector_fixup_chains([0x1000])
 
+    def test_rejects_selector_chain_vm_offset_overflow(self):
+        with self.assertRaisesRegex(ClosureFormatError, "VM offset overflows uint32"):
+            decode_selector_fixup_chains([0xFFFFFFFC, 1 << 24])
+
 
     def selector_table_payload(self, image_count=1, capacity=4, occupied=1,
                                 mask=3, rounded=4, targets=None):

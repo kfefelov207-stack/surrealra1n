@@ -138,6 +138,8 @@ def decode_selector_fixup_chains(entries: list[int]) -> list[dict[str, Any]]:
             if next_delta == 0:
                 break
             current_offset += 4 * next_delta
+            if current_offset > 0xFFFFFFFF:
+                raise ClosureFormatError("selector fixup chain VM offset overflows uint32")
         chains.append({"start_vm_offset": start, "fixups": fixups})
     return chains
 
