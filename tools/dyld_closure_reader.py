@@ -500,6 +500,92 @@ def parse_image_array(data: bytes, payload_offset: int, payload_length: int) -> 
     }
 
 
+
+OBJC_STRING_TABLE_HEADER_SIZE = 1056  # ObjCStringTable fields + scramble[256]
+
+
+def parse_selector_table(data: bytes, payload_offset: int, payload_length: int) -> dict[str, Any]:
+    """Parse LaunchClosure::selectorTable and its ObjCSelectorOpt index map."""
+    if payload_offset < 0 or payload_length < 4 or payload_offset + payload_length > len(data):
+        raise ClosureFormatError("invalid or truncated selectorTable payload bounds")
+    end = payload_offset + payload_length
+    image_count = struct.unpack_from("<I", data, payload_offset)[0]
+    if image_count > 256:
+        raise ClosureFormatError("selectorTable image count exceeds 8-bit imageIndex range")
+    image_table_end = payload_offset + 4 + image_count * 8
+    if image_table_end > end:
+        raise ClosureFormatError("selectorTable image list extends past payload")
+    images = []
+    for i in range(image_count):
+        image_num, offset = struct.unpack_from("<II", data, payload_offset + 4 + i * 8)
+        images.append({"image_num": image_num, "offset": offset})
+
+    table_base = image_table_end
+    if end - table_base < OBJC_STRING_TABLE_HEADER_SIZE:
+        raise ClosureFormatError("selectorTable ObjCStringTable header is truncated")
+    capacity, occupied, shift, mask, sentinel, rounded_tab_size = struct.unpack_from(
+        "<6I", data, table_base
+    )
+    salt = struct.unpack_from("<Q", data, table_base + 24)[0]
+    if occupied > capacity:
+        raise ClosureFormatError("selectorTable occupied count exceeds capacity")
+    if shift > 64:
+        raise ClosureFormatError("selectorTable hash shift exceeds 64")
+    if mask == 0xFFFFFFFF:
+        raise ClosureFormatError("selectorTable mask overflows mask+1")
+    expected_tab_size = max(mask + 1, 4)
+    if expected_tab_size & (expected_tab_size - 1):
+        raise ClosureFormatError("selectorTable mask+1 is not a power of two")
+    if rounded_tab_size != expected_tab_size:
+        raise ClosureFormatError("selectorTable roundedTabSize does not match mask")
+    tab_offset = table_base + OBJC_STRING_TABLE_HEADER_SIZE
+    check_offset = tab_offset + rounded_tab_size
+    targets_offset = check_offset + capacity
+    expected_end = targets_offset + capacity * 4
+    if expected_end != end:
+        raise ClosureFormatError("selectorTable arrays do not exactly match payload length")
+
+    selectors = []
+    mapped_count = 0
+    for index in range(capacity):
+        raw = struct.unpack_from("<I", data, targets_offset + index * 4)[0]
+        if raw == sentinel:
+            continue
+        image_index = raw & 0xFF
+        image_offset = raw >> 8
+        if image_index >= image_count:
+            raise ClosureFormatError(
+                f"selectorTable target {index} references imageIndex {image_index}, "
+                f"but only {image_count} images are present"
+            )
+        mapped_count += 1
+        image = images[image_index]
+        selectors.append({
+            "selector_index": index,
+            "image_index": image_index,
+            "image_num": image["image_num"],
+            "image_offset": image_offset,
+            "vm_offset": image["offset"] + image_offset,
+            "raw_target": raw,
+        })
+    if mapped_count != occupied:
+        raise ClosureFormatError(
+            f"selectorTable occupied count says {occupied}, found {mapped_count} targets"
+        )
+    return {
+        "image_count": image_count,
+        "images": images,
+        "capacity": capacity,
+        "occupied": occupied,
+        "hash_shift": shift,
+        "hash_mask": mask,
+        "sentinel_target": sentinel,
+        "rounded_tab_size": rounded_tab_size,
+        "salt": salt,
+        "selectors": selectors,
+    }
+
+
 def parse_launch_closure(data: bytes) -> dict[str, Any]:
     """Parse the outer launchClosure TypedBytes record and its attribute stream."""
     if not isinstance(data, bytes):
@@ -548,6 +634,10 @@ def parse_launch_closure(data: bytes) -> dict[str, Any]:
             if record.payload_length != 16:
                 raise ClosureFormatError("dyldCacheUUID payload must be 16 bytes")
             item["uuid_hex"] = data[record.payload_offset:record.payload_offset + 16].hex()
+        elif record.type_id == 45:
+            item["decoded"] = parse_selector_table(
+                data, record.payload_offset, record.payload_length
+            )
         elif record.type_id == 2:
             image_array_count += 1
             if image_array_count > 1:

@@ -223,5 +223,50 @@ class DyldClosureReaderTests(unittest.TestCase):
         with self.assertRaisesRegex(ClosureFormatError, "no first chain entry"):
             decode_selector_fixup_chains([0x1000])
 
+
+    def selector_table_payload(self, image_count=1, capacity=4, occupied=1,
+                                mask=3, rounded=4, targets=None):
+        images = b"".join(struct.pack("<II", 7 + i, 0x10000 + i * 0x1000)
+                          for i in range(image_count))
+        if targets is None:
+            targets = [0x1234 << 8] + [0xFFFFFFFF] * (capacity - 1)
+        header = struct.pack("<6IQ", capacity, occupied, 12, mask, 0xFFFFFFFF,
+                             rounded, 0x1122334455667788)
+        scramble = b"\0" * (256 * 4)
+        tab = b"\0" * rounded
+        checks = b"\0" * capacity
+        target_bytes = struct.pack("<" + "I" * len(targets), *targets) if targets else b""
+        return struct.pack("<I", image_count) + images + header + scramble + tab + checks + target_bytes
+
+    def test_decodes_selector_table_index_to_image_offset(self):
+        raw = closure(typed(45, self.selector_table_payload()))
+        parsed = parse_launch_closure(raw)
+        table = parsed["attributes"][0]["decoded"]
+        self.assertEqual(table["capacity"], 4)
+        self.assertEqual(table["occupied"], 1)
+        self.assertEqual(table["selectors"], [{
+            "selector_index": 0,
+            "image_index": 0,
+            "image_num": 7,
+            "image_offset": 0x1234,
+            "vm_offset": 0x11234,
+            "raw_target": 0x123400,
+        }])
+
+    def test_rejects_selector_table_target_with_bad_image_index(self):
+        payload = self.selector_table_payload(targets=[0x11234FF] + [0xFFFFFFFF] * 3)
+        with self.assertRaisesRegex(ClosureFormatError, "references imageIndex"):
+            parse_launch_closure(closure(typed(45, payload)))
+
+    def test_rejects_selector_table_occupied_mismatch(self):
+        payload = self.selector_table_payload(occupied=2)
+        with self.assertRaisesRegex(ClosureFormatError, "occupied count says"):
+            parse_launch_closure(closure(typed(45, payload)))
+
+    def test_rejects_selector_table_bad_rounded_tab_size(self):
+        payload = self.selector_table_payload(rounded=8)
+        with self.assertRaisesRegex(ClosureFormatError, "roundedTabSize"):
+            parse_launch_closure(closure(typed(45, payload)))
+
 if __name__ == "__main__":
     unittest.main()

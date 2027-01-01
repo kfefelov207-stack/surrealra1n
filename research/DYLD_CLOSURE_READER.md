@@ -73,3 +73,16 @@ another chain. The reader now reconstructs these chains and computes each
 fixup's VM offset. It rejects a dangling start or a chain with no terminal
 entry. This is a structural reconstruction only: selector table resolution
 and actual pointer writes are deliberately not performed.
+
+
+## Launch-closure Objective-C selector table
+
+The launch-level \`selectorTable\` attribute begins with a count and an array
+of \`ObjCSelectorImage\` records (image number plus base offset), followed by
+an \`ObjCSelectorOpt\`/ \`ObjCStringTable\`. The reader validates the fixed
+header, hash-table sizing fields, check-byte and target-array bounds, and
+maps each non-sentinel selector index to its source image number and VM
+offset. It does not evaluate the perfect hash, read selector strings from
+image contents, or modify any runtime pointers. The format is based on
+\`LaunchClosure::selectorHashTable()\`, \`ObjCStringTable\`, and
+\`ObjCSelectorOpt::getStringLocation()\` in dyld-852.2.
