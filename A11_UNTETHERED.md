@@ -24,7 +24,7 @@ The complete `surrealra1n.sh` at tag `2.2.3` was checked:
 
 ## Fugu14 research result
 
-Fugu14 is a persistence research lead, not a ready-made A11 implementation. Its README says arm64 devices are unsupported by the released exploit, while suggesting that installing the untether through another jailbreak may theoretically be possible with code changes.
+Fugu14 is a persistence research lead, not a ready-made A11 implementation. Its README explicitly says arm64 devices are unsupported and that the untether itself needs changes because the code was written specifically for arm64e. `PwnClosure.swift` also contains an instruction-A-key pointer-authentication descriptor. The possibility of adapting selected closure concepts through an existing A11 jailbreak remains a research hypothesis, not a working port.
 
 The deeper source audit is in [research/FUGU14_A11_PORT.md](research/FUGU14_A11_PORT.md). It identifies three separate compatibility surfaces: the arm64e kernel/PAC/PPL exploit, the DYLD closure and Objective-C payload, and the system-modifying persistence installer.
 
@@ -50,6 +50,8 @@ The next analysis must validate closure and Objective-C assumptions against the 
 - [x] Identify the exact iPhone10,6 / 18C66 IPSW and record its digest.
 - [x] Verify the current ipsw CLI supports direct extraction from an IPSW with explicit device and architecture selection.
 - [x] Document closure-format parser structures and their limits as evidence.
+- [x] Confirm from Fugu14 README that its released untether is arm64e-specific; identify a PAC-key descriptor in the closure payload.
+- [x] Mark dyld-852.2 as a comparative source snapshot, not a verified match for the iOS 14.3 target dyld binary.
 - [ ] Obtain and inspect the exact iPhone10,6 / 18C66 dyld shared cache and system binaries.
 - [ ] Verify DYLD closure format and Objective-C payload assumptions on arm64.
 - [ ] Identify an A11 privilege provider independently of Fugu14's PAC/PPL exploit.

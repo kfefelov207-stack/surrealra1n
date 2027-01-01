@@ -6,7 +6,7 @@ Status: source-level audit only. No target IPSW, dyld shared cache, or device ru
 
 ## Why dyld-852.2
 
-Apple's open-source dyld tag `dyld-852.2` is the versioned source snapshot relevant to the iOS 14.3-era investigation. The repository tag is preferable to using current `main`, because closure parsing and runtime behavior evolve.
+Apple's open-source dyld tag `dyld-852.2` is being used as a versioned reference for closure-format research, not as a verified match for the dyld binary shipped in iOS 14.3 build 18C66. The exact target dyld version must be read from the target firmware/runtime; until then, source-level behavior from this tag is comparative evidence only. The repository tag is preferable to current `main` because closure parsing and runtime behavior evolve.
 
 Primary source:
 - https://github.com/apple-oss-distributions/dyld/tree/dyld-852.2
@@ -66,6 +66,14 @@ Its simple ROP gadget finder scans for an AArch64 instruction sequence equivalen
 
 That is a concrete AArch64 instruction-level dependency. It is not, by itself, evidence that the full exploit works on an A11 device.
 
+### Explicit arm64 limitation in Fugu14
+
+The Fugu14 README is unambiguous: the released project should support arm64e devices (iPhone XS and newer), while arm64 devices are not supported. It says the app-installing exploit does not work on arm64 and that installing the untether on arm64 through another jailbreak is only theoretically possible; changes to the untether are required because the code was written specifically for arm64e.
+
+There is also a concrete pointer-authentication dependency in `PwnClosure.swift`: `exportJSInfos()` creates a memory descriptor for `dlsym` with `pacKey: .IA(context: 0, derived: false)`. This is direct evidence that at least this payload path models an instruction-A-key authenticated pointer. It cannot simply be assumed to work unchanged on A11. We must trace the descriptor serializer and runtime consumer before deciding whether this field can be omitted or needs an arm64-specific representation.
+
+Consequently, the previous wording about potentially reusable generic closure concepts must not be read as a claim that Fugu14's actual closure payload is already arm64-compatible. The README explicitly says it is not.
+
 ## What appears portable vs. what is not yet proven
 
 Potentially reusable concepts:
@@ -80,7 +88,7 @@ Not established for iPhone10,6:
 - That the closure's pointer/fixup semantics are safe without arm64e/PAC-specific behavior.
 - That a persistent launch trigger can be installed and survive reboot without destabilizing the system.
 
-The generic closure ABI being represented in 64-bit structures is not proof of A11 compatibility. Conversely, seeing arm64e-related functionality in Fugu14 is not enough to conclude every closure primitive is arm64e-only. These questions require target-cache and runtime evidence.
+The generic closure ABI being represented in 64-bit structures is not proof of A11 compatibility. The released Fugu14 payload is explicitly arm64e-specific, so any A11 reuse requires a deliberate port rather than a compile-time architecture toggle. Some underlying dyld data structures may still be shared, but that is a narrower research lead, not evidence that the exploit payload is portable.
 
 ## Critical installer distinction
 
@@ -99,6 +107,6 @@ None of this installer is suitable for direct reuse on iPhone10,6. The A11 proje
 
 ## Current conclusion
 
-The Apple dyld-852.2 source confirms that the launch-closure data model used by Fugu14 is a real, structured dyld format with an explicit main-entry target and typed fixup records. It does **not** prove that Fugu14's crafted closure payload, ROP chain, or installer can run on A11.
+The Apple dyld-852.2 source confirms that this source snapshot has a structured launch-closure model with an explicit main-entry target and typed fixup records. The Fugu14 README explicitly excludes arm64 and says its untether needs changes for arm64. The exact iOS 14.3 target dyld version and the target cache remain unverified. Nothing here proves that Fugu14's crafted closure payload, ROP chain, or installer can run on A11.
 
 No device was modified. No IPSW or shared-cache binary was downloaded or inspected in this step. No untethered implementation exists yet.
