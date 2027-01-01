@@ -28,3 +28,18 @@ It does not decompress or locate closure files, parse image-array internals,
 apply fixups, validate cache offsets, or execute anything. A successful parse
 means only that the bytes match this limited dyld-852.2 structural model.
 It does not establish iOS 14.3 / iPhone10,6 compatibility or an untether.
+
+
+## ImageArray and Image records
+
+The reader follows the dyld-852.2 `ImageArray` layout from `Closure.h`:
+`firstImageNum`, packed `count/hasRoots`, 32-bit offsets relative to the
+ImageArray payload, and embedded `Image` records. It validates table bounds,
+alignment, offset uniqueness, record bounds and overlap, and image-number
+uniqueness. For arrays without roots it checks the sequential
+`firstImageNum + index` mapping used by `ImageArray::imageForNum()`.
+
+For each Image it decodes `imageFlags`, NUL-terminated `pathWithHash`
+entries, and packed `dependents` records. Unknown image attributes remain
+opaque. The parser does not apply fixups, resolve dependency names, or prove
+that dyld-852.2 is the exact ABI used by iOS 14.3 build 18C66.

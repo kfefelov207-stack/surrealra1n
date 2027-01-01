@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Read-only reader for the dyld-852.2 TypedBytes launch-closure envelope.
+"""Read-only reader for dyld-852.2 TypedBytes launch closures and ImageArrays.
 
 This is a bounded structural parser, not a target-firmware compatibility test.
-It deliberately leaves imageArray and its embedded image records opaque.
+Unknown image attributes remain opaque; no fixups are applied.
 """
 from __future__ import annotations
 
@@ -104,6 +104,165 @@ def decode_resolved_symbol_target(raw: int) -> dict[str, Any]:
     return {"kind": "absolute", "value": _sign_extend(raw >> 2, 62)}
 
 
+def _parse_image_record(data: bytes, start: int, end: int) -> dict[str, Any]:
+    if start % 4:
+        raise ClosureFormatError(f"image record at offset 0x{start:x} is not 4-byte aligned")
+    if end - start < 4:
+        raise ClosureFormatError("truncated image TypedBytes header")
+    header = struct.unpack_from("<I", data, start)[0]
+    if (header & 0xFF) != 3:
+        raise ClosureFormatError("ImageArray offset does not point to an image record")
+    payload_length = header >> 8
+    image_end = start + 4 + payload_length
+    if image_end > end:
+        raise ClosureFormatError("image record extends past ImageArray payload")
+    if payload_length & 3:
+        raise ClosureFormatError("image record payload is not 4-byte aligned")
+
+    attrs = _read_record_stream(data, start + 4, image_end)
+    counts: dict[int, int] = {}
+    result: dict[str, Any] = {
+        "offset": start,
+        "size": image_end - start,
+        "attribute_count": len(attrs),
+        "attributes": [],
+        "paths": [],
+        "dependents": [],
+    }
+    image_flags_seen = False
+    for attr in attrs:
+        counts[attr.type_id] = counts.get(attr.type_id, 0) + 1
+        item = {
+            "type": attr.type_id,
+            "name": attr.name,
+            "payload_length": attr.payload_length,
+        }
+        p = attr.payload_offset
+        n = attr.payload_length
+        if attr.type_id == 7:
+            if image_flags_seen:
+                raise ClosureFormatError("duplicate imageFlags attribute")
+            if n != 8:
+                raise ClosureFormatError(f"imageFlags payload must be 8 bytes, got {n}")
+            flags = struct.unpack_from("<Q", data, p)[0]
+            image_flags_seen = True
+            result["image_num"] = flags & 0xFFFF
+            result["image_flags_raw"] = flags
+            result["is_invalid"] = bool((flags >> 28) & 1)
+            item["decoded"] = {
+                "image_num": flags & 0xFFFF,
+                "max_load_count": (flags >> 16) & 0xFFF,
+                "is_invalid": bool((flags >> 28) & 1),
+                "is_64_bit": bool((flags >> 30) & 1),
+                "has_objc": bool((flags >> 31) & 1),
+            }
+        elif attr.type_id == 8:
+            if n < 5:
+                raise ClosureFormatError("pathWithHash payload is too short")
+            path_bytes = data[p + 4:p + n]
+            nul = path_bytes.find(b"\0")
+            if nul < 0:
+                raise ClosureFormatError("pathWithHash path is not NUL-terminated")
+            path_hash = struct.unpack_from("<I", data, p)[0]
+            path = path_bytes[:nul].decode("utf-8", errors="replace")
+            result["paths"].append({"hash": path_hash, "path": path})
+            item["decoded"] = {"hash": path_hash, "path": path}
+        elif attr.type_id == 15:
+            if n % 4:
+                raise ClosureFormatError("dependents payload length is not a multiple of 4")
+            decoded = []
+            for i in range(0, n, 4):
+                raw = struct.unpack_from("<I", data, p + i)[0]
+                decoded.append({
+                    "image_num": raw & 0x3FFFFFFF,
+                    "link_kind": (raw >> 30) & 0x3,
+                })
+            result["dependents"] = decoded
+            item["decoded"] = decoded
+        result["attributes"].append(item)
+
+    if not image_flags_seen:
+        raise ClosureFormatError("image record is missing required imageFlags attribute")
+    if not result["paths"]:
+        raise ClosureFormatError("image record is missing required pathWithHash attribute")
+    if counts.get(7, 0) != 1:
+        raise ClosureFormatError("image record must contain exactly one imageFlags attribute")
+    return result
+
+
+def parse_image_array(data: bytes, payload_offset: int, payload_length: int) -> dict[str, Any]:
+    """Parse an ImageArray payload using dyld-852.2 Closure.h layout.
+
+    Offsets are relative to the beginning of the ImageArray payload, matching
+    ImageArray::forEachImage() in Closure.cpp.
+    """
+    if payload_offset < 0 or payload_length < 8 or payload_offset + payload_length > len(data):
+        raise ClosureFormatError("invalid or truncated ImageArray payload bounds")
+    first_image_num, count_word = struct.unpack_from("<II", data, payload_offset)
+    has_roots = bool(count_word & 0x80000000)
+    count = count_word & 0x7FFFFFFF
+    if count > MAX_RECORDS:
+        raise ClosureFormatError("ImageArray count exceeds safety limit")
+    table_end = 8 + count * 4
+    if table_end > payload_length:
+        raise ClosureFormatError("ImageArray offset table extends past payload")
+    if count == 0:
+        if payload_length != 8:
+            raise ClosureFormatError("empty ImageArray has unexpected trailing bytes")
+        return {
+            "first_image_num": first_image_num,
+            "image_count": 0,
+            "has_roots": has_roots,
+            "images": [],
+        }
+
+    offsets = list(struct.unpack_from("<" + "I" * count, data, payload_offset + 8))
+    if len(set(offsets)) != len(offsets):
+        raise ClosureFormatError("ImageArray contains duplicate image offsets")
+
+    images = []
+    ranges = []
+    for index, relative_offset in enumerate(offsets):
+        if relative_offset & 3:
+            raise ClosureFormatError(f"ImageArray image offset {index} is not 4-byte aligned")
+        if relative_offset < table_end:
+            raise ClosureFormatError(f"ImageArray image offset {index} overlaps header/offset table")
+        if relative_offset + 4 > payload_length:
+            raise ClosureFormatError(f"ImageArray image offset {index} is outside payload")
+        absolute_start = payload_offset + relative_offset
+        absolute_limit = payload_offset + payload_length
+        image = _parse_image_record(data, absolute_start, absolute_limit)
+        relative_end = relative_offset + image["size"]
+        if relative_end > payload_length:
+            raise ClosureFormatError(f"ImageArray image {index} extends past payload")
+        image["array_index"] = index
+        if not has_roots:
+            expected = first_image_num + index
+            if image["image_num"] != expected:
+                raise ClosureFormatError(
+                    f"ImageArray image {index} has image_num {image['image_num']}, expected {expected}"
+                )
+        images.append(image)
+        ranges.append((relative_offset, relative_end, index))
+
+    ranges.sort()
+    for previous, current in zip(ranges, ranges[1:]):
+        if current[0] < previous[1]:
+            raise ClosureFormatError(
+                f"ImageArray image records {previous[2]} and {current[2]} overlap"
+            )
+    image_nums = [item["image_num"] for item in images]
+    if len(set(image_nums)) != len(image_nums):
+        raise ClosureFormatError("ImageArray contains duplicate image numbers")
+    return {
+        "first_image_num": first_image_num,
+        "image_count": count,
+        "has_roots": has_roots,
+        "offsets": offsets,
+        "images": images,
+    }
+
+
 def parse_launch_closure(data: bytes) -> dict[str, Any]:
     """Parse the outer launchClosure TypedBytes record and its attribute stream."""
     if not isinstance(data, bytes):
@@ -127,6 +286,7 @@ def parse_launch_closure(data: bytes) -> dict[str, Any]:
     records = _read_record_stream(data, 4, len(data))
     counts: dict[int, int] = {}
     attributes: list[dict[str, Any]] = []
+    image_array_count = 0
     for record in records:
         counts[record.type_id] = counts.get(record.type_id, 0) + 1
         item: dict[str, Any] = {
@@ -152,7 +312,10 @@ def parse_launch_closure(data: bytes) -> dict[str, Any]:
                 raise ClosureFormatError("dyldCacheUUID payload must be 16 bytes")
             item["uuid_hex"] = data[record.payload_offset:record.payload_offset + 16].hex()
         elif record.type_id == 2:
-            item["note"] = "imageArray uses a separate offset-table layout; left opaque"
+            image_array_count += 1
+            if image_array_count > 1:
+                raise ClosureFormatError("duplicate imageArray attribute")
+            item["decoded"] = parse_image_array(data, record.payload_offset, record.payload_length)
         attributes.append(item)
 
     duplicates = [TYPE_NAMES.get(t, str(t)) for t, count in counts.items()
@@ -169,8 +332,8 @@ def parse_launch_closure(data: bytes) -> dict[str, Any]:
         "attribute_count": len(records),
         "attributes": attributes,
         "scope": (
-            "Structural parsing only. imageArray contents and target iOS 14.3 "
-            "runtime semantics are not validated."
+            "Structural parsing only. ImageArray records and selected image attributes "
+            "are decoded; fixups and target iOS 14.3 runtime semantics are not validated."
         ),
     }
 

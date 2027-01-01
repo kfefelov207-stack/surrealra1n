@@ -4,6 +4,7 @@ import unittest
 from tools.dyld_closure_reader import (
     ClosureFormatError,
     decode_resolved_symbol_target,
+    parse_image_array,
     parse_launch_closure,
 )
 
@@ -19,31 +20,132 @@ def closure(*attributes):
     return typed(1, payload)
 
 
+def image(image_num, path="/usr/lib/libExample.dylib", dependents=()):
+    flags = image_num | (1 << 30) | (1 << 31)
+    attrs = [
+        typed(7, struct.pack("<Q", flags)),
+        typed(8, struct.pack("<I", 0x12345678) + path.encode() + b"\0"),
+    ]
+    if dependents:
+        packed = [((kind & 3) << 30) | (num & 0x3FFFFFFF) for num, kind in dependents]
+        attrs.append(typed(15, struct.pack("<" + "I" * len(packed), *packed)))
+    return typed(3, b"".join(attrs))
+
+
+def image_array(images, first_image_num=0x2000, has_roots=False):
+    table_end = 8 + 4 * len(images)
+    offsets = []
+    cursor = table_end
+    for record in images:
+        offsets.append(cursor)
+        cursor += len(record)
+    count_word = len(images) | (0x80000000 if has_roots else 0)
+    payload = struct.pack("<II", first_image_num, count_word)
+    if offsets:
+        payload += struct.pack("<" + "I" * len(offsets), *offsets)
+    payload += b"".join(images)
+    return typed(2, payload)
+
+
 class DyldClosureReaderTests(unittest.TestCase):
     def test_reads_launch_closure_and_main_entry_image_target(self):
         raw_target = (5 << 2) | (0x1234 << 24) | 2
         parsed = parse_launch_closure(closure(
             typed(40, struct.pack("<Q", raw_target)),
             typed(36, struct.pack("<I", 5)),
-            typed(2, b"\0" * 8),
+            image_array([image(0x2000)]),
         ))
         self.assertEqual(parsed["container"], "launchClosure")
         self.assertEqual(parsed["attribute_count"], 3)
         main = parsed["attributes"][0]["resolved_target"]
         self.assertEqual(main, {"kind": "image", "image_num": 5, "offset": 0x1234})
-        self.assertIn("left opaque", parsed["attributes"][2]["note"])
+        array = parsed["attributes"][2]["decoded"]
+        self.assertEqual(array["image_count"], 1)
+        self.assertEqual(array["images"][0]["paths"][0]["path"], "/usr/lib/libExample.dylib")
 
     def test_decodes_all_resolved_target_tags(self):
         self.assertEqual(decode_resolved_symbol_target(0), {"kind": "rebase"})
         shared = (((1 << 62) - 4) << 2) | 1
         self.assertEqual(decode_resolved_symbol_target(shared),
                          {"kind": "shared_cache", "offset": -4})
-        image = (((1 << 40) - 8) << 24) | (7 << 2) | 2
-        self.assertEqual(decode_resolved_symbol_target(image),
+        image_target = (((1 << 40) - 8) << 24) | (7 << 2) | 2
+        self.assertEqual(decode_resolved_symbol_target(image_target),
                          {"kind": "image", "image_num": 7, "offset": -8})
         absolute = (((1 << 62) - 1) << 2) | 3
         self.assertEqual(decode_resolved_symbol_target(absolute),
                          {"kind": "absolute", "value": -1})
+
+    def test_reads_dependents_and_link_kind(self):
+        parsed = parse_image_array(
+            image_array([image(0x2000, dependents=[(0x2001, 1), (0x2002, 3)])])[4:],
+            0, len(image_array([image(0x2000, dependents=[(0x2001, 1), (0x2002, 3)])])[4:])
+        )
+        self.assertEqual(parsed["images"][0]["dependents"], [
+            {"image_num": 0x2001, "link_kind": 1},
+            {"image_num": 0x2002, "link_kind": 3},
+        ])
+
+    def test_roots_array_uses_image_numbers_from_flags(self):
+        record = image(0x1001)
+        raw = image_array([record], first_image_num=0, has_roots=True)
+        parsed = parse_image_array(raw[4:], 0, len(raw) - 4)
+        self.assertTrue(parsed["has_roots"])
+        self.assertEqual(parsed["images"][0]["image_num"], 0x1001)
+
+    def test_rejects_non_roots_image_number_mismatch(self):
+        raw = image_array([image(0x2001)], first_image_num=0x2000)
+        with self.assertRaisesRegex(ClosureFormatError, "expected 8192"):
+            parse_image_array(raw[4:], 0, len(raw) - 4)
+
+    def test_rejects_offset_table_overrun(self):
+        payload = struct.pack("<II", 0x2000, 2) + struct.pack("<I", 12)
+        with self.assertRaisesRegex(ClosureFormatError, "offset table extends"):
+            parse_image_array(payload, 0, len(payload))
+
+    def test_rejects_duplicate_offsets(self):
+        rec = image(0x2000)
+        payload = struct.pack("<II", 0x2000, 2) + struct.pack("<II", 16, 16) + rec
+        with self.assertRaisesRegex(ClosureFormatError, "duplicate image offsets"):
+            parse_image_array(payload, 0, len(payload))
+
+    def test_rejects_image_offset_inside_table(self):
+        payload = struct.pack("<II", 0x2000, 1) + struct.pack("<I", 8)
+        with self.assertRaisesRegex(ClosureFormatError, "overlaps header/offset table"):
+            parse_image_array(payload, 0, len(payload))
+
+    def test_rejects_image_offset_outside_payload(self):
+        payload = struct.pack("<II", 0x2000, 1) + struct.pack("<I", 16)
+        with self.assertRaisesRegex(ClosureFormatError, "outside payload"):
+            parse_image_array(payload, 0, len(payload))
+
+    def test_rejects_image_without_flags(self):
+        raw_image = typed(3, typed(8, struct.pack("<I", 1) + b"/x\0"))
+        raw = image_array([raw_image])
+        with self.assertRaisesRegex(ClosureFormatError, "missing required imageFlags"):
+            parse_image_array(raw[4:], 0, len(raw) - 4)
+
+    def test_rejects_image_without_path(self):
+        raw_image = typed(3, typed(7, struct.pack("<Q", 0x2000)))
+        raw = image_array([raw_image])
+        with self.assertRaisesRegex(ClosureFormatError, "missing required pathWithHash"):
+            parse_image_array(raw[4:], 0, len(raw) - 4)
+
+    def test_rejects_non_terminated_path(self):
+        raw_image = typed(3, typed(7, struct.pack("<Q", 0x2000)) +
+                          typed(8, struct.pack("<I", 1) + b"/bad"))
+        raw = image_array([raw_image])
+        with self.assertRaisesRegex(ClosureFormatError, "not NUL-terminated"):
+            parse_image_array(raw[4:], 0, len(raw) - 4)
+
+    def test_rejects_duplicate_image_numbers(self):
+        raw = image_array([image(0x2000), image(0x2000)], has_roots=True)
+        with self.assertRaisesRegex(ClosureFormatError, "duplicate image numbers"):
+            parse_image_array(raw[4:], 0, len(raw) - 4)
+
+    def test_rejects_duplicate_image_array_attribute(self):
+        arr = image_array([image(0x2000)])
+        with self.assertRaisesRegex(ClosureFormatError, "duplicate imageArray"):
+            parse_launch_closure(closure(arr, arr))
 
     def test_rejects_wrong_outer_type(self):
         with self.assertRaisesRegex(ClosureFormatError, "expected launchClosure"):
