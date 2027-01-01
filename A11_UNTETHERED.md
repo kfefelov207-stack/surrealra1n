@@ -30,9 +30,9 @@ The deeper source audit is in [research/FUGU14_A11_PORT.md](research/FUGU14_A11_
 
 ## Exact firmware and shared-cache analysis
 
-The target firmware identity and a read-only acquisition/extraction plan are documented in [research/IOS143_DYLD_CACHE.md](research/IOS143_DYLD_CACHE.md). The exact iPhone10,6 / 18C66 IPSW SHA-256 is recorded there so a version-only or wrong-device cache cannot silently be treated as evidence.
+The target firmware identity, exact digest, direct-from-IPSW extraction syntax, and read-only inspection plan are documented in [research/IOS143_DYLD_CACHE.md](research/IOS143_DYLD_CACHE.md). The extraction command must explicitly select iPhone10,6 and arm64; a version-only or wrong-device cache is not valid evidence.
 
-The next analysis must use the arm64 shared cache for iPhone10,6, then validate the closure and Objective-C assumptions against the exact runtime. A successful extraction is not itself a compatibility result.
+The next analysis must validate closure and Objective-C assumptions against the exact runtime. A successful extraction is not itself a compatibility result.
 
 ## Engineering conclusions
 
@@ -48,7 +48,8 @@ The next analysis must use the arm64 shared cache for iPhone10,6, then validate 
 - [x] Inspect Fugu14's documented arm64 portability note.
 - [x] Audit the Fugu14 kernel-offset, closure-generation, and persistence-installer source paths.
 - [x] Identify the exact iPhone10,6 / 18C66 IPSW and record its digest.
-- [x] Document a device/architecture-specific shared-cache acquisition and read-only inspection plan.
+- [x] Verify the current ipsw CLI supports direct extraction from an IPSW with explicit device and architecture selection.
+- [x] Document closure-format parser structures and their limits as evidence.
 - [ ] Obtain and inspect the exact iPhone10,6 / 18C66 dyld shared cache and system binaries.
 - [ ] Verify DYLD closure format and Objective-C payload assumptions on arm64.
 - [ ] Identify an A11 privilege provider independently of Fugu14's PAC/PPL exploit.
