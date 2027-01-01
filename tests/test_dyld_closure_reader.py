@@ -62,10 +62,9 @@ class DyldClosureReaderTests(unittest.TestCase):
             parse_launch_closure(struct.pack("<I", (4 << 8) | 1) +
                                  struct.pack("<I", (8 << 8) | 7))
 
-    def test_rejects_unaligned_payload_length(self):
-        with self.assertRaisesRegex(ClosureFormatError, "not 4-byte aligned"):
-            parse_launch_closure(struct.pack("<I", (4 << 8) | 1) +
-                                 struct.pack("<I", (3 << 8) | 7) + b"abc" + b"x")
+    def test_rejects_unaligned_outer_payload_length(self):
+        with self.assertRaisesRegex(ClosureFormatError, "launchClosure payload is not 4-byte aligned"):
+            parse_launch_closure(struct.pack("<I", (2 << 8) | 1) + b"\\x00\\x00")
 
     def test_rejects_duplicate_singleton_attribute(self):
         with self.assertRaisesRegex(ClosureFormatError, "duplicate singleton"):
