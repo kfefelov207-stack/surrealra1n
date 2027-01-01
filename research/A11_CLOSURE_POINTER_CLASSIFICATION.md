@@ -91,3 +91,40 @@ Consequently, a future A11 implementation must not merely replace PAC class refe
 
 Pinned source:
 https://github.com/LinusHenze/Fugu14/blob/7cba721b6d62555dd0c0b47416ee103ee112576e/arm/shared/ClosurePwn/Sources/ClosurePwn/FakeObjects.swift
+
+
+## Invocation call-site and ROP-slot audit
+
+A second pass through the pinned `PwnClosure.swift` and `FakeObjects.swift` call sites narrows the invocation assumptions further.
+
+### Conditional IMP signing is exercised by a real call path
+
+`PwnClosure.exportJSInfos()` builds two invocation objects:
+- the first uses selector `invoke`;
+- the second uses selector `invokeUsingIMP:` and is created with `realNSInvocation: true`.
+
+The second invocation's argument array places the IMP-like target at index 2. `FakeInvocation.getArgumentStorage()` detects the selector at index 1 and marks index 2 with PAC IA (`context: 0, derived: false`). This confirms that the conditional PAC branch is not dead helper logic: the source contains a concrete call site that activates it.
+
+The condition is value-based (the selector target equals the shared-cache selector offset), not merely based on `realNSInvocation`. A port must preserve this call-site semantic distinction and must not globally PAC-sign or globally de-PAC argument index 2.
+
+### ROPInvocation slot arithmetic
+
+`ROPInvocation.toMemoryObject()` accepts a `ropOffset` only when it is at least `0x20` and either below `0x30` or at least `0x48`. It converts the byte offset to a descriptor-array index with `ropOffset >> 3`, grows the synthetic object when the selected slot is beyond the initial nine 8-byte fields, and writes `ropTarget` into that slot as an ordinary `ResolvedSymbolTarget`.
+
+This is a structural exploit primitive, not a generic Objective-C object layout. In particular:
+- offsets `0x30` through `0x40` are explicitly excluded;
+- the source does not attach PAC metadata to `ropTarget`;
+- the accepted upper range is bounded only by the `UInt16` input type and subsequent allocation behavior, not by a target-runtime layout description.
+
+Therefore an A11 port must not reuse the ROP slot policy as-is. It needs a target-specific, explicit slot map and a separately verified representation for the target placed there.
+
+### Additional PAC-bearing object field in the call path
+
+`exportJSInfos()` also creates an object whose field at offset `0x20` points to `dlsym` and is explicitly tagged PAC IA (`context: 0, derived: false`). This is separate from the conditional IMP argument and shows another authenticated function-pointer field in the same closure payload construction.
+
+These findings strengthen the existing fail-closed policy: the A11 prototype must reject both the `invokeUsingIMP:` IMP argument and the `dlsym` field until their arm64 runtime representation is independently established. No PAC descriptor may be silently downgraded to an ordinary bind.
+
+Pinned source locations:
+- [`exportJSInfos()` / invocation call sites](https://github.com/LinusHenze/Fugu14/blob/7cba721b6d62555dd0c0b47416ee103ee112576e/arm/shared/ClosurePwn/Sources/ClosurePwn/PwnClosure.swift)
+- [`FakeInvocation.getArgumentStorage()`](https://github.com/LinusHenze/Fugu14/blob/7cba721b6d62555dd0c0b47416ee103ee112576e/arm/shared/ClosurePwn/Sources/ClosurePwn/FakeObjects.swift)
+- [`ROPInvocation.toMemoryObject()`](https://github.com/LinusHenze/Fugu14/blob/7cba721b6d62555dd0c0b47416ee103ee112576e/arm/shared/ClosurePwn/Sources/ClosurePwn/PwnClosure.swift)
