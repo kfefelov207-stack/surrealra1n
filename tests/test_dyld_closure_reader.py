@@ -268,5 +268,49 @@ class DyldClosureReaderTests(unittest.TestCase):
         with self.assertRaisesRegex(ClosureFormatError, "roundedTabSize"):
             parse_launch_closure(closure(typed(45, payload)))
 
+
+
+    def objc_classopt_fixture(self, names=None, classes=None, duplicates=None):
+        names = names or [0x100000, 0xFFFFFFFF]
+        classes = classes or [0x200000, 0xFFFFFFFF]
+        duplicates = duplicates or []
+        header = struct.pack("<6IQ", 2, 1, 12, 1, 0xFFFFFFFF, 4, 0x8877665544332211)
+        return (header + b"\0" * 1024 + b"\0" * 4 + b"\0" * 2 +
+                struct.pack("<II", *names) + struct.pack("<II", *classes) +
+                struct.pack("<I", len(duplicates)) +
+                (struct.pack("<" + "I" * len(duplicates), *duplicates) if duplicates else b""))
+
+    def class_table_fixture(self, cls=None, proto=None):
+        img = struct.pack("<III", 7, 0x10000, 0x20000)
+        cls = cls if cls is not None else self.objc_classopt_fixture()
+        proto = proto if proto is not None else self.objc_classopt_fixture()
+        return struct.pack("<III", 24, 24 + len(cls), 1) + img + cls + proto
+
+    def test_decodes_class_and_protocol_tables(self):
+        got = parse_launch_closure(closure(typed(46, self.class_table_fixture())))
+        decoded = got["attributes"][0]["decoded"]
+        self.assertEqual(decoded["images"][0]["image_num"], 7)
+        self.assertEqual(decoded["tables"][0]["decoded"]["class_targets"][0]["class_offset"], 0x2000)
+        self.assertTrue(decoded["tables"][1]["present"])
+
+    def test_decodes_class_duplicate_entries(self):
+        duplicate = 0x300000
+        target = 0x80000000 | (1 << 8) | 1
+        cls = self.objc_classopt_fixture(classes=[target, 0xFFFFFFFF], duplicates=[duplicate])
+        got = parse_launch_closure(closure(typed(46, self.class_table_fixture(cls=cls, proto=b""))))
+        decoded = got["attributes"][0]["decoded"]["tables"][0]["decoded"]
+        self.assertEqual(decoded["class_targets"][0]["kind"], "duplicates")
+        self.assertEqual(decoded["duplicate_targets"][0]["class_offset"], 0x3000)
+
+    def test_rejects_class_table_bad_image_index(self):
+        cls = self.objc_classopt_fixture(names=[0x100001, 0xFFFFFFFF])
+        with self.assertRaisesRegex(ClosureFormatError, "name target 0 references imageIndex"):
+            parse_launch_closure(closure(typed(46, self.class_table_fixture(cls=cls, proto=b""))))
+
+    def test_rejects_class_table_duplicate_range_overrun(self):
+        cls = self.objc_classopt_fixture(classes=[0x80000301, 0xFFFFFFFF])
+        with self.assertRaisesRegex(ClosureFormatError, "duplicate range"):
+            parse_launch_closure(closure(typed(46, self.class_table_fixture(cls=cls, proto=b""))))
+
 if __name__ == "__main__":
     unittest.main()

@@ -86,3 +86,21 @@ offset. It does not evaluate the perfect hash, read selector strings from
 image contents, or modify any runtime pointers. The format is based on
 \`LaunchClosure::selectorHashTable()\`, \`ObjCStringTable\`, and
 \`ObjCSelectorOpt::getStringLocation()\` in dyld-852.2.
+
+
+## Launch-closure Objective-C class and protocol tables
+
+Apple's \`LaunchClosure::classAndProtocolHashTables()\` defines the classTable
+payload as three uint32 values (relative class-table offset, relative
+protocol-table offset, image count), followed by 12-byte \`ObjCClassImage\`
+records. Each optional table is an \`ObjCClassOpt\`: a perfect-hash string
+table, one 32-bit class-target record per hash slot, a duplicate-count word,
+and a bounded duplicate-target array.
+
+The reader decodes class-name image/offset targets, single implementation
+targets, and duplicate ranges (8-bit count plus 23-bit start index). It
+separately validates protocol-table structure, image indices, duplicate
+array bounds, alignment, occupied counts, and non-overlapping table regions.
+It does not resolve class names or turn offsets into pointers. Source:
+\`Closure.h\` and \`Closure.cpp\`, dyld-852.2. Exact compatibility with iOS
+14.3's dyld remains unverified.

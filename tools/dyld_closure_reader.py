@@ -586,6 +586,99 @@ def parse_selector_table(data: bytes, payload_offset: int, payload_length: int) 
     }
 
 
+
+def _parse_objc_classopt(data: bytes, off: int, end: int, image_count: int, label: str):
+    if off & 3 or off < 0 or off + OBJC_STRING_TABLE_HEADER_SIZE > end:
+        raise ClosureFormatError(f"{label} ObjCStringTable header is truncated or misaligned")
+    cap, used, shift, mask, sentinel, rounded = struct.unpack_from("<6I", data, off)
+    salt = struct.unpack_from("<Q", data, off + 24)[0]
+    if used > cap or shift > 64 or mask == 0xFFFFFFFF:
+        raise ClosureFormatError(f"{label} has invalid hash-table dimensions")
+    expected = max(mask + 1, 4)
+    if expected & (expected - 1) or rounded != expected:
+        raise ClosureFormatError(f"{label} roundedTabSize does not match mask")
+    tab = off + OBJC_STRING_TABLE_HEADER_SIZE
+    targets = tab + rounded + cap
+    class_offsets = targets + cap * 4
+    dup_count_off = class_offsets + cap * 4
+    if dup_count_off + 4 > end:
+        raise ClosureFormatError(f"{label} class-offset array or duplicate count is truncated")
+    dup_count = struct.unpack_from("<I", data, dup_count_off)[0]
+    dup_off = dup_count_off + 4
+    table_end = dup_off + dup_count * 4
+    if table_end > end:
+        raise ClosureFormatError(f"{label} duplicate-offset array extends past payload")
+    names, classes, duplicates, actual = [], [], [], 0
+    for i in range(cap):
+        nr = struct.unpack_from("<I", data, targets + i * 4)[0]
+        cr = struct.unpack_from("<I", data, class_offsets + i * 4)[0]
+        if nr == sentinel:
+            if cr != 0xFFFFFFFF:
+                raise ClosureFormatError(f"{label} empty hash slot has a non-sentinel class target")
+            continue
+        ni = nr & 0xFF
+        if ni >= image_count:
+            raise ClosureFormatError(f"{label} name target {i} references imageIndex {ni}")
+        actual += 1
+        names.append({"hash_index": i, "image_index": ni, "name_offset": nr >> 8, "raw_target": nr})
+        if cr == 0xFFFFFFFF:
+            raise ClosureFormatError(f"{label} occupied hash slot has a sentinel class target")
+        if cr >> 31:
+            count, start = cr & 0xFF, (cr >> 8) & 0x7FFFFF
+            if start + count > dup_count:
+                raise ClosureFormatError(f"{label} duplicate range at hash slot {i} exceeds duplicate array")
+            classes.append({"hash_index": i, "kind": "duplicates", "duplicate_count": count,
+                            "duplicate_start_index": start, "raw_target": cr})
+        else:
+            ci = cr & 0xFF
+            if ci >= image_count:
+                raise ClosureFormatError(f"{label} class target {i} references imageIndex {ci}")
+            classes.append({"hash_index": i, "kind": "single", "image_index": ci,
+                            "class_offset": (cr >> 8) & 0x7FFFFF, "raw_target": cr})
+    if actual != used:
+        raise ClosureFormatError(f"{label} occupied count says {used}, found {actual} targets")
+    for i in range(dup_count):
+        raw = struct.unpack_from("<I", data, dup_off + i * 4)[0]
+        di = raw & 0xFF
+        if raw == 0xFFFFFFFF or raw >> 31 or di >= image_count:
+            raise ClosureFormatError(f"{label} duplicate entry {i} has invalid tagged layout or imageIndex")
+        duplicates.append({"index": i, "image_index": di,
+                           "class_offset": (raw >> 8) & 0x7FFFFF, "raw_target": raw})
+    return {"capacity": cap, "occupied": used, "hash_shift": shift, "hash_mask": mask,
+            "sentinel_target": sentinel, "rounded_tab_size": rounded, "salt": salt,
+            "name_targets": names, "class_targets": classes,
+            "duplicate_count": dup_count, "duplicate_targets": duplicates}, table_end
+
+
+def parse_class_table(data: bytes, payload_offset: int, payload_length: int):
+    if payload_length < 12 or payload_offset < 0 or payload_offset + payload_length > len(data):
+        raise ClosureFormatError("invalid or truncated classTable payload bounds")
+    end = payload_offset + payload_length
+    class_rel, protocol_rel, count = struct.unpack_from("<III", data, payload_offset)
+    image_end = payload_offset + 12 + count * 12
+    if image_end > end:
+        raise ClosureFormatError("classTable image list extends past payload")
+    images = []
+    for i in range(count):
+        num, names_off, classes_off = struct.unpack_from("<III", data, payload_offset + 12 + i * 12)
+        images.append({"image_num": num, "offset_of_class_names": names_off, "offset_of_classes": classes_off})
+    tables, ranges = [], [(payload_offset, image_end)]
+    for name, rel in (("class", class_rel), ("protocol", protocol_rel)):
+        if rel == 0:
+            tables.append({"kind": name, "present": False})
+            continue
+        absolute = payload_offset + rel
+        if rel < 12 + count * 12 or absolute >= end:
+            raise ClosureFormatError(f"{name} table offset is outside classTable payload")
+        decoded, stop = _parse_objc_classopt(data, absolute, end, count, name)
+        if any(absolute < b and a < stop for a, b in ranges):
+            raise ClosureFormatError(f"{name} table overlaps another classTable region")
+        ranges.append((absolute, stop))
+        tables.append({"kind": name, "present": True, "relative_offset": rel,
+                       "byte_length": stop - absolute, "decoded": decoded})
+    return {"image_count": count, "images": images, "tables": tables}
+
+
 def parse_launch_closure(data: bytes) -> dict[str, Any]:
     """Parse the outer launchClosure TypedBytes record and its attribute stream."""
     if not isinstance(data, bytes):
@@ -636,6 +729,10 @@ def parse_launch_closure(data: bytes) -> dict[str, Any]:
             item["uuid_hex"] = data[record.payload_offset:record.payload_offset + 16].hex()
         elif record.type_id == 45:
             item["decoded"] = parse_selector_table(
+                data, record.payload_offset, record.payload_length
+            )
+        elif record.type_id == 46:
+            item["decoded"] = parse_class_table(
                 data, record.payload_offset, record.payload_length
             )
         elif record.type_id == 2:
