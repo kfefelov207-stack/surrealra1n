@@ -4,37 +4,41 @@ Target: iPhone10,6 (GSM), iOS 14.3 (18C66)
 Base: pwnerblu/surrealra1n v2.2.3
 Base commit: c2106bd7bf454e6995493379db502f5ca5239e42
 
-## Scope
+## Goal and acceptance test
 
-This branch is an experimental A11-specific research and implementation branch. The goal is a genuine untethered boot after a full power-off, without a computer or a USB-assisted boot step.
+The goal is a genuine untethered boot after a full power-off: power on the iPhone X without connecting it to a computer and reach the installed iOS system.
 
-A successful restore, a tethered boot, a semi-tethered boot, and a boot that requires a computer are not equivalent to this goal.
+A restore completing, a tethered boot, a semi-tethered boot, or a boot requiring USB/host-side commands does not satisfy this test.
 
-## Initial findings
+## Verified v2.2.3 source map
 
-- The v2.2.3 source has an A11/iPhone X boot path that uses the existing DFU/pwn and recovery tooling.
-- The existing A12/A13 untethered implementation in tnix100's project is platform-specific. Its Liter8/APNonce/restore flow must not be copied into an A11 path by renaming functions.
-- The presence of A11 helpers such as `dfu_helper_a11` or `pwn_device` does not itself provide persistence across a cold boot.
-- Existing restore and boot patches must be analyzed individually; no patch is assumed to implement untethered execution.
+The following points were checked against the complete `surrealra1n.sh` at tag `2.2.3`:
 
-## Engineering rules
+- Device identification: lines 1418-1419 map iPhone10,3/iPhone10,6 to `iphone10b`; lines 1483-1487 identify iPhone10,6 as GSM iPhone X, board `d221ap`, board short name `d22`.
+- A11 DFU/pwn: `pwn_device()` is at lines 1739-1783. For iPhone10,3/iPhone10,6 it sends the script to the device with `irecovery -f surrealra1n.sh` after gaster pwn/reset.
+- iOS 14.3 iBSS/iBEC restore patching: `prepatch_ibssibec_fr()` is at lines 2102-2161. The iPhone X IPSW URL is selected at lines 2114-2115. The code decrypts iBSS/iBEC, patches them with iBoot64Patcher, applies the `-n` NVRAM patch, and repackages IMG4.
+- Important restore limitation: `restore_with_blobs()` explicitly rejects iPhone10,3/iPhone10,6 at lines 2192-2195 with “iPhone X is not supported yet.” This path cannot be treated as an available iPhone X restore implementation.
+- Existing tethered boot: `just_boot()` is at lines 3367-3425. For iPhone10* it runs `dfu_helper_a11`, `pwn_device`, then sends `iBSS.img4` using `irecovery -f` and exits at lines 3402-3405. That is explicitly host-assisted and is not untethered.
+- Boot-file generation: `prepare_boot_files()` is at lines 3427-3514. For iPhone10* it applies an additional iBSS patch with `iBoot64Patcher ... -l -b "-v"` at lines 3473-3475. It packages iBSS/iBEC, DeviceTree, and Kernelcache for the later tethered boot.
+- The script contains no function named `local_boot_patch()` or `get_unlock_nvram_patch()` in this tag.
 
-1. Keep the upstream v2.2.3 behavior intact unless an A11-specific change is required.
-2. Isolate A11 behavior behind explicit device-family checks.
-3. Do not report untethered support until a full power-off → power-on test succeeds without a host computer.
-4. Keep recovery instructions and a known-good restore path documented.
-5. Do not reuse A12/A13-specific exploit, nonce, or boot-chain assumptions without proving they apply to A11.
+## Engineering conclusions
+
+1. The current A11 boot path is tethered: it relies on a computer to enter DFU/pwn and transmit iBSS over USB.
+2. The current boot-file pipeline only prepares artifacts for that host-assisted path. The extra `-l` iBSS patch is not evidence of persistence after power loss.
+3. The restore-with-blobs route is explicitly blocked for iPhone X in this version. Do not use it as the foundation for the target device without implementing and validating a separate restore path.
+4. A12/A13 Liter8 and donor-restore code is not an A11 implementation and must not be transplanted by renaming functions.
 
 ## Work items
 
-- [ ] Map the exact v2.2.3 A11 restore and boot call graph.
-- [ ] Identify the boot-chain persistence mechanism required for A11 on iOS 14.3.
-- [ ] Verify whether the target build and device have the required signed/available components and exploit primitives.
-- [ ] Implement the smallest isolated A11 prototype.
-- [ ] Add checks that reject unsupported product types/builds rather than silently proceeding.
-- [ ] Test restore, normal reboot, and cold boot separately.
-- [ ] Document known failure modes and recovery.
+- [x] Map the v2.2.3 iPhone X identification, pwn, restore-patch, boot-file, and just-boot paths.
+- [ ] Determine a technically valid A11 persistence mechanism for iOS 14.3 and the exact boot-chain stage it modifies.
+- [ ] Verify required exploit primitives, offsets, image formats, and signing constraints for iPhone10,6 / 18C66.
+- [ ] Design an A11-specific implementation isolated from A12/A13 code.
+- [ ] Add fail-closed checks for unsupported devices/builds.
+- [ ] Validate with separate restore, normal reboot, and cold-boot tests.
+- [ ] Document recovery and failure modes.
 
 ## Status
 
-Research scaffold only. This branch does not yet implement untethered boot and must not be treated as a working downgrade or boot tool.
+Research scaffold. No untethered implementation exists in this branch yet. Do not use this branch to restore or boot a device until an implementation and recovery procedure have been tested.
