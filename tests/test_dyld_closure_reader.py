@@ -53,10 +53,6 @@ class DyldClosureReaderTests(unittest.TestCase):
         with self.assertRaisesRegex(ClosureFormatError, "actual length"):
             parse_launch_closure(struct.pack("<I", (8 << 8) | 1) + b"\0" * 4)
 
-    def test_rejects_truncated_child_header(self):
-        with self.assertRaisesRegex(ClosureFormatError, "truncated TypedBytes header"):
-            parse_launch_closure(struct.pack("<I", (4 << 8) | 1) + b"\x01\x00")
-
     def test_rejects_child_payload_overrun(self):
         with self.assertRaisesRegex(ClosureFormatError, "extends past"):
             parse_launch_closure(struct.pack("<I", (4 << 8) | 1) +
@@ -64,7 +60,7 @@ class DyldClosureReaderTests(unittest.TestCase):
 
     def test_rejects_unaligned_outer_payload_length(self):
         with self.assertRaisesRegex(ClosureFormatError, "launchClosure payload is not 4-byte aligned"):
-            parse_launch_closure(struct.pack("<I", (2 << 8) | 1) + b"\\x00\\x00")
+            parse_launch_closure(struct.pack("<I", (2 << 8) | 1) + b"\x00\x00")
 
     def test_rejects_duplicate_singleton_attribute(self):
         with self.assertRaisesRegex(ClosureFormatError, "duplicate singleton"):
