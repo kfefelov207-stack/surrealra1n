@@ -277,7 +277,7 @@ class DyldClosureReaderTests(unittest.TestCase):
         classes += [0xFFFFFFFF] * (4 - len(classes))
         duplicates = duplicates or []
         header = struct.pack("<6IQ", 4, 1, 12, 3, 0xFFFFFFFF, 4, 0x8877665544332211)
-        return (header + b"\0" * 1024 + b"\0" * 4 + b"\0" * 2 +
+        return (header + b"\0" * 1024 + b"\0" * 4 + b"\0" * 4 +
                 struct.pack("<IIII", *names) + struct.pack("<IIII", *classes) +
                 struct.pack("<I", len(duplicates)) +
                 (struct.pack("<" + "I" * len(duplicates), *duplicates) if duplicates else b""))
