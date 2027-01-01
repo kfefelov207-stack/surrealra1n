@@ -184,5 +184,43 @@ class DyldClosureReaderTests(unittest.TestCase):
 
 
 
+
+    def test_decodes_selector_reference_chains(self):
+        # First word is the chain start offset. Following words are
+        # {index:24, next:7, inSharedCache:1} entries.
+        first = 0x1234 | (2 << 24) | (1 << 31)
+        terminal = 0x00ABCDEF | (1 << 31)
+        attrs = (
+            typed(7, struct.pack("<Q", 0x2000 | (1 << 30) | (1 << 46))) +
+            typed(8, struct.pack("<I", 1) + b"/objc\0") +
+            typed(30, struct.pack("<QQIIII", (0x55 << 2) | 1, 0x888, 0, 2,
+                                  0x1000, first) + struct.pack("<I", terminal))
+        )
+        raw = image_array([typed(3, attrs)])
+        got = parse_image_array(raw[4:], 0, len(raw) - 4)["images"][0]["objc_fixups"]
+        chain = got["selector_fixup_chains"][0]
+        self.assertEqual(chain["start_vm_offset"], 0x1000)
+        self.assertEqual(chain["fixups"][0]["selector_index"], 0x1234)
+        self.assertEqual(chain["fixups"][0]["vm_offset"], 0x1000)
+        self.assertTrue(chain["fixups"][0]["in_shared_cache"])
+        self.assertEqual(chain["fixups"][1]["vm_offset"], 0x1008)
+        self.assertEqual(chain["fixups"][1]["selector_index"], 0xABCDEF)
+        self.assertEqual(chain["fixups"][1]["next_delta_4byte_units"], 0)
+
+    def test_rejects_selector_chain_without_terminal_entry(self):
+        attrs = (
+            typed(7, struct.pack("<Q", 0x2000 | (1 << 30) | (1 << 46))) +
+            typed(8, struct.pack("<I", 1) + b"/objc\0") +
+            typed(30, struct.pack("<QQIIII", (0x55 << 2) | 1, 0x888, 0, 1,
+                                  0x1000, 0x1234 | (1 << 24)))
+        )
+        raw = image_array([typed(3, attrs)])
+        with self.assertRaisesRegex(ClosureFormatError, "missing a terminal entry"):
+            parse_image_array(raw[4:], 0, len(raw) - 4)
+
+    def test_rejects_selector_chain_start_without_entry(self):
+        with self.assertRaisesRegex(ClosureFormatError, "no first chain entry"):
+            decode_selector_fixup_chains([0x1000])
+
 if __name__ == "__main__":
     unittest.main()

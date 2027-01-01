@@ -60,3 +60,16 @@ whose interpretation depends on the surrounding runtime algorithm.
 
 These decoders remain comparative dyld-852.2 work. They are not yet validated
 against the exact dyld binary or closure files from iOS 14.3 build 18C66.
+
+
+## Objective-C selector chains
+
+SelectorReferenceFixup is a 32-bit union: a chain-start VM offset, or a
+packed entry containing a 24-bit selector-table index, 7-bit next delta in
+4-byte units, and a 1-bit shared-cache selector flag. The dyld-852.2
+\`Image::forEachFixup()\` algorithm consumes one start record followed by
+packed entries until an entry has \`next == 0\`; the next record then starts
+another chain. The reader now reconstructs these chains and computes each
+fixup's VM offset. It rejects a dangling start or a chain with no terminal
+entry. This is a structural reconstruction only: selector table resolution
+and actual pointer writes are deliberately not performed.

@@ -105,6 +105,43 @@ def decode_resolved_symbol_target(raw: int) -> dict[str, Any]:
 
 
 
+
+def decode_selector_fixup_chains(entries: list[int]) -> list[dict[str, Any]]:
+    """Decode Image::SelectorReferenceFixup chains per dyld-852.2 Closure.cpp."""
+    chains: list[dict[str, Any]] = []
+    cursor = 0
+    while cursor < len(entries):
+        start = entries[cursor]
+        if isinstance(start, bool) or not isinstance(start, int) or not 0 <= start <= 0xFFFFFFFF:
+            raise ClosureFormatError("selector chain start must be uint32")
+        cursor += 1
+        if cursor >= len(entries):
+            raise ClosureFormatError("selector chain start has no first chain entry")
+        fixups = []
+        current_offset = start
+        while True:
+            if cursor >= len(entries):
+                raise ClosureFormatError("selector fixup chain is missing a terminal entry")
+            raw = entries[cursor]
+            if isinstance(raw, bool) or not isinstance(raw, int) or not 0 <= raw <= 0xFFFFFFFF:
+                raise ClosureFormatError("selector chain entry must be uint32")
+            cursor += 1
+            index = raw & 0xFFFFFF
+            next_delta = (raw >> 24) & 0x7F
+            in_shared_cache = bool((raw >> 31) & 1)
+            fixups.append({
+                "vm_offset": current_offset,
+                "selector_index": index,
+                "in_shared_cache": in_shared_cache,
+                "next_delta_4byte_units": next_delta,
+            })
+            if next_delta == 0:
+                break
+            current_offset += 4 * next_delta
+        chains.append({"start_vm_offset": start, "fixups": fixups})
+    return chains
+
+
 def _decode_image_attribute(data: bytes, attr: TypedRecord) -> dict[str, Any] | None:
     """Decode fixed-layout Image attributes defined by dyld-852.2 Closure.h."""
     p, n, t = attr.payload_offset, attr.payload_length, attr.type_id
@@ -248,6 +285,7 @@ def _decode_image_attribute(data: bytes, attr: TypedRecord) -> dict[str, Any] | 
             "objc_image_info_vm_offset": objc_info_offset,
             "protocol_isa_fixups": protocols,
             "selector_reference_fixups_raw": selectors,
+            "selector_fixup_chains": decode_selector_fixup_chains(selectors),
         }
         if cursor == end:
             result["legacy_layout"] = True
