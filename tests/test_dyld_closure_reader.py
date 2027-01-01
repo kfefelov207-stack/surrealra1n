@@ -10,7 +10,7 @@ from tools.dyld_closure_reader import (
 
 
 def typed(record_type, payload):
-    payload += b"\\0" * ((-len(payload)) & 3)
+    payload += b"\0" * ((-len(payload)) & 3)
     return struct.pack("<I", (len(payload) << 8) | record_type) + payload
 
 
