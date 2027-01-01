@@ -271,12 +271,14 @@ class DyldClosureReaderTests(unittest.TestCase):
 
 
     def objc_classopt_fixture(self, names=None, classes=None, duplicates=None):
-        names = names or [0x100000, 0xFFFFFFFF]
-        classes = classes or [0x200000, 0xFFFFFFFF]
+        names = list(names) if names is not None else [0x100000]
+        classes = list(classes) if classes is not None else [0x200000]
+        names += [0xFFFFFFFF] * (4 - len(names))
+        classes += [0xFFFFFFFF] * (4 - len(classes))
         duplicates = duplicates or []
-        header = struct.pack("<6IQ", 2, 1, 12, 1, 0xFFFFFFFF, 4, 0x8877665544332211)
+        header = struct.pack("<6IQ", 4, 1, 12, 3, 0xFFFFFFFF, 4, 0x8877665544332211)
         return (header + b"\0" * 1024 + b"\0" * 4 + b"\0" * 2 +
-                struct.pack("<II", *names) + struct.pack("<II", *classes) +
+                struct.pack("<IIII", *names) + struct.pack("<IIII", *classes) +
                 struct.pack("<I", len(duplicates)) +
                 (struct.pack("<" + "I" * len(duplicates), *duplicates) if duplicates else b""))
 
