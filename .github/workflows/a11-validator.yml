@@ -1,0 +1,36 @@
+name: A11 closure validator
+
+on:
+  push:
+    branches:
+      - a11-untethered
+    paths:
+      - 'tools/a11_closure_validator.py'
+      - 'tests/**'
+      - 'examples/a11-closure-descriptors.json'
+      - '.github/workflows/a11-validator.yml'
+  pull_request:
+    branches:
+      - a11-untethered
+    paths:
+      - 'tools/a11_closure_validator.py'
+      - 'tests/**'
+      - 'examples/a11-closure-descriptors.json'
+      - '.github/workflows/a11-validator.yml'
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.9', '3.11', '3.13']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -p 'test_*.py' -v
+      - name: Validate example descriptor file
+        run: python tools/a11_closure_validator.py examples/a11-closure-descriptors.json

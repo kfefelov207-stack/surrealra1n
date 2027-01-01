@@ -76,6 +76,29 @@ class DescriptorValidatorTests(unittest.TestCase):
                 "offset": 0, "size": 4, "kind": "magic_pointer"
             }], pool_size=32)
 
+    def test_rejects_non_string_kind_and_fixup(self):
+        for field, value in (("kind", []), ("fixup", {})):
+            with self.subTest(field=field):
+                descriptor = {"offset": 0, "size": 8, "kind": "raw_data"}
+                descriptor[field] = value
+                with self.assertRaisesRegex(ValidationError, field + " must be a string"):
+                    validate_descriptors([descriptor], pool_size=32)
+
+    def test_rejects_non_string_pac_key_and_target(self):
+        for field, value in (("pac_key", []), ("target", {})):
+            with self.subTest(field=field):
+                descriptor = {
+                    "offset": 0, "size": 8, "kind": "closure_object_ref",
+                    "fixup": "bind", "alignment": 8, "target": "object",
+                }
+                descriptor[field] = value
+                with self.assertRaisesRegex(ValidationError, field + " must be"):
+                    validate_descriptors([descriptor], pool_size=32)
+
+    def test_rejects_non_list_descriptors(self):
+        with self.assertRaisesRegex(ValidationError, "descriptors must be a list"):
+            validate_descriptors({}, pool_size=32)
+
 
 if __name__ == "__main__":
     unittest.main()

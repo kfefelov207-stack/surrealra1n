@@ -40,7 +40,10 @@ class Descriptor:
             raise ValidationError(f"unknown descriptor keys: {', '.join(sorted(extra))}")
         if missing:
             raise ValidationError(f"missing descriptor keys: {', '.join(sorted(missing))}")
-        return cls(**value)
+        try:
+            return cls(**value)
+        except TypeError as exc:
+            raise ValidationError(f"invalid descriptor fields: {exc}") from exc
 
 
 # These are prototype serialization permissions, NOT runtime-ABI claims.
@@ -66,6 +69,8 @@ def validate_descriptors(
         raise ValidationError(f"unsupported policy: {policy}")
     if isinstance(pool_size, bool) or not isinstance(pool_size, int) or pool_size <= 0:
         raise ValidationError("pool_size must be a positive integer")
+    if not isinstance(descriptors, list):
+        raise ValidationError("descriptors must be a list")
 
     parsed = [
         item if isinstance(item, Descriptor) else Descriptor.from_mapping(item)
@@ -79,6 +84,14 @@ def validate_descriptors(
                                    ("alignment", item.alignment)):
             if isinstance(number, bool) or not isinstance(number, int):
                 raise ValidationError(f"descriptor {index}: {field_name} must be an integer")
+        if not isinstance(item.kind, str):
+            raise ValidationError(f"descriptor {index}: kind must be a string")
+        if not isinstance(item.fixup, str):
+            raise ValidationError(f"descriptor {index}: fixup must be a string")
+        if item.pac_key is not None and not isinstance(item.pac_key, str):
+            raise ValidationError(f"descriptor {index}: pac_key must be a string or null")
+        if item.target is not None and not isinstance(item.target, str):
+            raise ValidationError(f"descriptor {index}: target must be a string or null")
         if item.offset < 0:
             raise ValidationError(f"descriptor {index}: negative offset")
         if item.size <= 0:
