@@ -67,3 +67,19 @@ Do not silently downgrade an authenticated pointer to an ordinary pointer. Each 
 ## Immediate next target
 
 Audit the full fake-object and ROP payload construction for every pointer field, classify each as data pointer, selector, class reference, function pointer, or fixup metadata, and identify which ones can be represented with ordinary arm64 binds. Only then implement a separate arm64 serializer with tests; keep the existing arm64e path unchanged.
+
+
+## Additional chained-fixup assumptions found in the serializer
+
+A closer read of the same pinned `ClosureMemoryPool.swift` shows that the authenticated-fixup path also synthesizes a deliberately minimal chained-starts structure:
+
+- `page_size` is hard-coded to `0x4000` (16 KiB).
+- `pointer_format` is hard-coded to `1` (`DYLD_CHAINED_PTR_ARM64E`).
+- `page_count` is hard-coded to one.
+- `segment_offset` is set directly to the first pointer's `chainStart`; the source itself comments that this is technically wrong but works in its tested setup.
+- The generated starts payload is allocated as 64 bytes, while the written segment-size field is `0x18`.
+
+These are not generic properties of all launch closures. They are implementation assumptions in Fugu14's serializer and must be checked against the exact iOS 14.3 arm64 dyld consumer before any port attempts to emit equivalent metadata. In particular, changing only `pointer_format` would leave the page geometry, chain-start interpretation, and authenticated target representation unresolved.
+
+Pinned source:
+https://github.com/LinusHenze/Fugu14/blob/7cba721b6d62555dd0c0b47416ee103ee112576e/arm/shared/ClosurePwn/Sources/ClosurePwn/DyldClosure/ClosureMemoryPool.swift

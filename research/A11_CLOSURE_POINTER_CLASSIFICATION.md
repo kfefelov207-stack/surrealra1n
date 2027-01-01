@@ -77,3 +77,17 @@ Build a standalone, read-only descriptor validator with explicit field kinds and
 - duplicate or overlapping writes.
 
 Only after the validator can classify the complete generated payload should a separate arm64 serializer be implemented and tested against exact iOS 14.3 closure data.
+
+
+## Additional fixed runtime values in fake Objective-C objects
+
+The pinned `FakeObjects.swift` source exposes two more target-runtime assumptions:
+
+- `FakeNSString` writes an ordinary `.absolute(address:)` target at object offset 8. The value is `0x100000078c` when the UTF-8 payload is shorter than `0x100` bytes, and `0x1000000788` otherwise.
+- These values are literal process addresses in the source; they are not looked up by symbol name or represented as a shared-cache-relative target. Their meaning and validity on iPhone10,6 / iOS 14.3 have not been established.
+- `FakeMethodSignature` also embeds fixed metadata constants, including `0xe000000000 + argCount` for the argument-count/frame-size word and `0x515100000000` in frame descriptors. They should be treated as opaque Objective-C runtime metadata, not casually reclassified as pointers.
+
+Consequently, a future A11 implementation must not merely replace PAC class references with ordinary binds. It must also resolve or redesign these fixed object-layout values against the target runtime. Until then, `FakeNSString` and the fabricated method-signature objects remain unsupported payload components.
+
+Pinned source:
+https://github.com/LinusHenze/Fugu14/blob/7cba721b6d62555dd0c0b47416ee103ee112576e/arm/shared/ClosurePwn/Sources/ClosurePwn/FakeObjects.swift
