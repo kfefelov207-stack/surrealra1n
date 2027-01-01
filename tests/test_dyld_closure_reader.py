@@ -4,6 +4,7 @@ import unittest
 from tools.dyld_closure_reader import (
     ClosureFormatError,
     decode_resolved_symbol_target,
+    decode_selector_fixup_chains,
     parse_image_array,
     parse_launch_closure,
 )
@@ -193,7 +194,7 @@ class DyldClosureReaderTests(unittest.TestCase):
         attrs = (
             typed(7, struct.pack("<Q", 0x2000 | (1 << 30) | (1 << 46))) +
             typed(8, struct.pack("<I", 1) + b"/objc\0") +
-            typed(30, struct.pack("<QQIIII", (0x55 << 2) | 1, 0x888, 0, 2,
+            typed(30, struct.pack("<QQIIII", (0x55 << 2) | 1, 0x888, 0, 3,
                                   0x1000, first) + struct.pack("<I", terminal))
         )
         raw = image_array([typed(3, attrs)])
@@ -211,7 +212,7 @@ class DyldClosureReaderTests(unittest.TestCase):
         attrs = (
             typed(7, struct.pack("<Q", 0x2000 | (1 << 30) | (1 << 46))) +
             typed(8, struct.pack("<I", 1) + b"/objc\0") +
-            typed(30, struct.pack("<QQIIII", (0x55 << 2) | 1, 0x888, 0, 1,
+            typed(30, struct.pack("<QQIIII", (0x55 << 2) | 1, 0x888, 0, 2,
                                   0x1000, 0x1234 | (1 << 24)))
         )
         raw = image_array([typed(3, attrs)])
