@@ -104,3 +104,14 @@ array bounds, alignment, occupied counts, and non-overlapping table regions.
 It does not resolve class names or turn offsets into pointers. Source:
 \`Closure.h\` and \`Closure.cpp\`, dyld-852.2. Exact compatibility with iOS
 14.3's dyld remains unverified.
+
+
+## Duplicate Objective-C class lookup table
+
+The separate \`duplicateClassesTable\` attribute is an \`ObjCClassDuplicatesOpt\`,
+which inherits the base \`ObjCStringTable\` layout without the extra per-slot
+class-offset and duplicate-array fields. Each non-sentinel target is an
+\`ObjCDuplicateClass\`: a 20-bit shared-cache class-opt index and a 12-bit
+duplicate index. The reader now decodes this compact target and validates
+the table dimensions, exact payload length, and occupied count. It does not
+resolve either index into shared-cache memory.

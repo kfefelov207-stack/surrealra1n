@@ -679,6 +679,51 @@ def parse_class_table(data: bytes, payload_offset: int, payload_length: int):
     return {"image_count": count, "images": images, "tables": tables}
 
 
+
+def parse_duplicate_classes_table(data: bytes, payload_offset: int, payload_length: int):
+    """Parse ObjCClassDuplicatesOpt: ObjCStringTable plus ObjCDuplicateClass targets."""
+    if payload_offset < 0 or payload_length < OBJC_STRING_TABLE_HEADER_SIZE:
+        raise ClosureFormatError("duplicateClassesTable header is truncated")
+    end = payload_offset + payload_length
+    if end > len(data):
+        raise ClosureFormatError("duplicateClassesTable extends past input")
+    capacity, occupied, shift, mask, sentinel, rounded = struct.unpack_from("<6I", data, payload_offset)
+    salt = struct.unpack_from("<Q", data, payload_offset + 24)[0]
+    if occupied > capacity or shift > 64 or mask == 0xFFFFFFFF:
+        raise ClosureFormatError("duplicateClassesTable has invalid hash-table dimensions")
+    expected = max(mask + 1, 4)
+    if expected & (expected - 1) or rounded != expected:
+        raise ClosureFormatError("duplicateClassesTable roundedTabSize does not match mask")
+    tab = payload_offset + OBJC_STRING_TABLE_HEADER_SIZE
+    check_bytes = tab + rounded
+    targets = check_bytes + capacity
+    expected_end = targets + capacity * 4
+    if expected_end != end:
+        raise ClosureFormatError("duplicateClassesTable arrays do not exactly match payload length")
+    entries = []
+    actual = 0
+    for index in range(capacity):
+        raw = struct.unpack_from("<I", data, targets + index * 4)[0]
+        if raw == sentinel:
+            continue
+        actual += 1
+        entries.append({
+            "hash_index": index,
+            "shared_cache_class_opt_index": raw & 0xFFFFF,
+            "shared_cache_class_duplicate_index": (raw >> 20) & 0xFFF,
+            "raw_target": raw,
+        })
+    if actual != occupied:
+        raise ClosureFormatError(
+            f"duplicateClassesTable occupied count says {occupied}, found {actual} targets"
+        )
+    return {
+        "capacity": capacity, "occupied": occupied, "hash_shift": shift,
+        "hash_mask": mask, "sentinel_target": sentinel,
+        "rounded_tab_size": rounded, "salt": salt, "entries": entries,
+    }
+
+
 def parse_launch_closure(data: bytes) -> dict[str, Any]:
     """Parse the outer launchClosure TypedBytes record and its attribute stream."""
     if not isinstance(data, bytes):
@@ -733,6 +778,10 @@ def parse_launch_closure(data: bytes) -> dict[str, Any]:
             )
         elif record.type_id == 46:
             item["decoded"] = parse_class_table(
+                data, record.payload_offset, record.payload_length
+            )
+        elif record.type_id == 48:
+            item["decoded"] = parse_duplicate_classes_table(
                 data, record.payload_offset, record.payload_length
             )
         elif record.type_id == 2:

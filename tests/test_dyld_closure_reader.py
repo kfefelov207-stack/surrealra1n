@@ -314,5 +314,32 @@ class DyldClosureReaderTests(unittest.TestCase):
         with self.assertRaisesRegex(ClosureFormatError, "duplicate range"):
             parse_launch_closure(closure(typed(46, self.class_table_fixture(cls=cls, proto=b""))))
 
+
+
+    def duplicate_classes_table_fixture(self, targets=None):
+        targets = list(targets) if targets is not None else [((7 << 20) | 0x12345)]
+        targets += [0xFFFFFFFF] * (4 - len(targets))
+        header = struct.pack("<6IQ", 4, 1, 12, 3, 0xFFFFFFFF, 4, 0x1234567890ABCDEF)
+        return (header + b"\0" * 1024 + b"\0" * 4 + b"\0" * 4 +
+                struct.pack("<IIII", *targets))
+
+    def test_decodes_duplicate_classes_table_targets(self):
+        raw_target = (7 << 20) | 0x12345
+        parsed = parse_launch_closure(closure(typed(48, self.duplicate_classes_table_fixture([raw_target]))))
+        decoded = parsed["attributes"][0]["decoded"]
+        self.assertEqual(decoded["entries"][0]["shared_cache_class_opt_index"], 0x12345)
+        self.assertEqual(decoded["entries"][0]["shared_cache_class_duplicate_index"], 7)
+
+    def test_rejects_duplicate_classes_table_occupied_mismatch(self):
+        payload = bytearray(self.duplicate_classes_table_fixture())
+        struct.pack_into("<I", payload, 4, 2)
+        with self.assertRaisesRegex(ClosureFormatError, "occupied count says"):
+            parse_launch_closure(closure(typed(48, bytes(payload))))
+
+    def test_rejects_duplicate_classes_table_trailing_bytes(self):
+        payload = self.duplicate_classes_table_fixture() + b"\0" * 4
+        with self.assertRaisesRegex(ClosureFormatError, "do not exactly match"):
+            parse_launch_closure(closure(typed(48, payload)))
+
 if __name__ == "__main__":
     unittest.main()
