@@ -284,7 +284,7 @@ class DyldClosureReaderTests(unittest.TestCase):
         img = struct.pack("<III", 7, 0x10000, 0x20000)
         cls = cls if cls is not None else self.objc_classopt_fixture()
         proto = proto if proto is not None else self.objc_classopt_fixture()
-        return struct.pack("<III", 24, 24 + len(cls), 1) + img + cls + proto
+        return struct.pack("<III", 24, (24 + len(cls)) if proto else 0, 1) + img + cls + proto
 
     def test_decodes_class_and_protocol_tables(self):
         got = parse_launch_closure(closure(typed(46, self.class_table_fixture())))
@@ -295,7 +295,7 @@ class DyldClosureReaderTests(unittest.TestCase):
 
     def test_decodes_class_duplicate_entries(self):
         duplicate = 0x300000
-        target = 0x80000000 | (1 << 8) | 1
+        target = 0x80000000 | 1
         cls = self.objc_classopt_fixture(classes=[target, 0xFFFFFFFF], duplicates=[duplicate])
         got = parse_launch_closure(closure(typed(46, self.class_table_fixture(cls=cls, proto=b""))))
         decoded = got["attributes"][0]["decoded"]["tables"][0]["decoded"]
