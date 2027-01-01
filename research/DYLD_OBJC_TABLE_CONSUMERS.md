@@ -84,3 +84,36 @@ No IPSW or shared cache has been downloaded or inspected in this step. No phone 
 - `PrebuiltLoader.cpp`: https://github.com/apple-oss-distributions/dyld/blob/fd8d0c4d52320ebf64db34f3cb280310d905c5ae/dyld/PrebuiltLoader.cpp
 - `PrebuiltObjC.h`: https://github.com/apple-oss-distributions/dyld/blob/fd8d0c4d52320ebf64db34f3cb280310d905c5ae/dyld/PrebuiltObjC.h
 - `PrebuiltLoader.h`: https://github.com/apple-oss-distributions/dyld/blob/fd8d0c4d52320ebf64db34f3cb280310d905c5ae/dyld/PrebuiltLoader.h
+
+
+## 6. Older Apple source snapshot: dyld-832.7.3
+
+A second source comparison was performed against Apple's annotated tag `dyld-832.7.3`:
+- tag object: `a22d74ed9ef7a9612777637f65eeea85a004f9fa`
+- tagger date: 2021-01-28
+- source commit: `59e07dd5733e87ba60cb82ed8ef6f4dcff620290`
+- `dyld3/Closure.h` blob: `628208bdb60c53ca537fed592429cdd47e2201a7`
+
+This is temporally closer to iOS 14.3 than the later source snapshot, but the tag date is after the iOS 14.3 release (2020-12-14). No evidence yet proves that build 18C66 shipped this exact dyld revision. Treat it as a stronger comparative reference, not an exact target match.
+
+### Confirmed by the 832.7.3 consumer source
+
+- `LaunchClosure::selectorHashTable()` reads a uint32 image count, then `ObjCSelectorImage[count]`, then the `ObjCSelectorOpt` hash table.
+- `ObjCSelectorOpt::getStringLocation()` reads a packed `ObjCImageOffset`, selects `selImages[imageIndex]`, returns its `imageNum`, and computes `vmOffset = image.offset + imageOffset`. This directly matches the reader's selector target decoding and computed VM offset.
+- `LaunchClosure::classAndProtocolHashTables()` reads three uint32 values, then `ObjCClassImage[count]`; class and protocol tables are addressed by relative offsets from the attribute payload.
+- `ObjCClassOpt::forEachClass()` uses the name target against `offsetOfClassNames`, and class implementation targets against `offsetOfClasses`. For duplicate class targets it walks the duplicate array and uses each entry's image index and class-data offset.
+- `ObjCClassDuplicatesOpt::getClassLocation()` decodes the target into a shared-cache class-opt index and duplicate index, then resolves the implementation through the shared-cache Objective-C class optimization table. This confirms that the duplicate-table target is an index pair, not a pointer.
+- `Image::objcFixups()` documents the legacy prefix and optional stable-Swift/method-list arrays. The existing parser already models that prefix and optional extension with exact payload-size checks.
+
+### Remaining gap
+
+The 832.7.3 source makes the table semantics much less speculative, but it does not identify the dyld embedded in the exact 18C66 IPSW. The next proof step remains extraction and inspection of `/usr/lib/dyld` and the matching `dyld_shared_cache_arm64` from the exact firmware, then comparison of the embedded version string and the relevant consumer code. Until that is done, no claim of exact iOS 14.3 ABI compatibility is justified.
+
+Sources:
+- https://github.com/apple-oss-distributions/dyld/tree/dyld-832.7.3
+- https://github.com/apple-oss-distributions/dyld/blob/dyld-832.7.3/dyld3/Closure.cpp
+- https://github.com/apple-oss-distributions/dyld/blob/dyld-832.7.3/dyld3/Closure.h
+- https://github.com/apple-oss-distributions/dyld/blob/dyld-832.7.3/dyld3/Closure.cpp#L1394-L1423
+- https://github.com/apple-oss-distributions/dyld/blob/dyld-832.7.3/dyld3/Closure.cpp#L1477-L1510
+- https://github.com/apple-oss-distributions/dyld/blob/dyld-832.7.3/dyld3/Closure.cpp#L1515-L1542
+- https://github.com/apple-oss-distributions/dyld/blob/dyld-832.7.3/dyld3/Closure.cpp#L800-L855
