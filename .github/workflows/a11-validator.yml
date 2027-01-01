@@ -15,13 +15,14 @@ on:
       - a11-untethered
     paths:
       - 'tools/a11_closure_validator.py'
+      - 'tools/dyld_closure_reader.py'
       - 'tests/**'
       - 'examples/a11-closure-descriptors.json'
       - '.github/workflows/a11-validator.yml'
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
