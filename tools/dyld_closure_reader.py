@@ -104,6 +104,187 @@ def decode_resolved_symbol_target(raw: int) -> dict[str, Any]:
     return {"kind": "absolute", "value": _sign_extend(raw >> 2, 62)}
 
 
+
+def _decode_image_attribute(data: bytes, attr: TypedRecord) -> dict[str, Any] | None:
+    """Decode fixed-layout Image attributes defined by dyld-852.2 Closure.h."""
+    p, n, t = attr.payload_offset, attr.payload_length, attr.type_id
+
+    def require_multiple(width: int, label: str) -> int:
+        if n % width:
+            raise ClosureFormatError(f"{label} payload length is not a multiple of {width}")
+        return n // width
+
+    if t == 9:
+        if n != 16:
+            raise ClosureFormatError("fileInodeAndTime payload must be 16 bytes")
+        return {"inode": struct.unpack_from("<Q", data, p)[0],
+                "mod_time": struct.unpack_from("<Q", data, p + 8)[0]}
+    if t == 10:
+        if n != 20:
+            raise ClosureFormatError("cdHash payload must be 20 bytes")
+        return {"cdhash_hex": data[p:p + n].hex()}
+    if t == 11:
+        if n != 16:
+            raise ClosureFormatError("image uuid payload must be 16 bytes")
+        return {"uuid_hex": data[p:p + n].hex()}
+    if t == 12:
+        if n != 8:
+            raise ClosureFormatError("mappingInfo payload must be 8 bytes")
+        pages, slice_offset = struct.unpack_from("<II", data, p)
+        return {"total_vm_pages": pages, "slice_offset_in_4k": slice_offset}
+    if t in (13, 14):
+        count = require_multiple(8, attr.name)
+        segments = []
+        for i in range(count):
+            raw = struct.unpack_from("<Q", data, p + i * 8)[0]
+            if t == 13:
+                segments.append({
+                    "file_page_count": raw & ((1 << 30) - 1),
+                    "vm_page_count": (raw >> 30) & ((1 << 30) - 1),
+                    "permissions": (raw >> 60) & 0x7,
+                    "padding_not_segment": bool((raw >> 63) & 1),
+                })
+            else:
+                segments.append({
+                    "cache_offset": raw & 0xFFFFFFFF,
+                    "size": (raw >> 32) & ((1 << 28) - 1),
+                    "permissions": (raw >> 60) & 0xF,
+                })
+        return {"segments": segments}
+    if t in (16, 17, 25, 28):
+        count = require_multiple(4, attr.name)
+        return {"offsets": list(struct.unpack_from("<" + "I" * count, data, p)) if count else []}
+    if t in (18, 19, 26):
+        if n != 8:
+            raise ClosureFormatError(f"{attr.name} payload must be 8 bytes")
+        first, second = struct.unpack_from("<II", data, p)
+        if t == 18:
+            return {"file_offset": first, "file_size": second}
+        if t == 19:
+            return {"range_start": first, "range_length": second}
+        return {"section_offset": first, "section_size": second}
+    if t == 20:
+        count = require_multiple(4, attr.name)
+        patterns = []
+        for i in range(count):
+            raw = struct.unpack_from("<I", data, p + i * 4)[0]
+            patterns.append({
+                "repeat_count": raw & 0xFFFFF,
+                "contiguous_count": (raw >> 20) & 0xFF,
+                "skip_count": (raw >> 28) & 0xF,
+            })
+        return {"patterns": patterns}
+    if t == 21:
+        count = require_multiple(16, attr.name)
+        patterns = []
+        for i in range(count):
+            raw_target = struct.unpack_from("<Q", data, p + i * 16)[0]
+            packed = struct.unpack_from("<Q", data, p + i * 16 + 8)[0]
+            patterns.append({
+                "target": decode_resolved_symbol_target(raw_target),
+                "start_vm_offset": packed & ((1 << 40) - 1),
+                "skip_count": (packed >> 40) & 0xFF,
+                "repeat_count": (packed >> 48) & 0xFFFF,
+            })
+        return {"patterns": patterns}
+    if t == 23:
+        count = require_multiple(16, attr.name)
+        patterns = []
+        for i in range(count):
+            base = p + i * 16
+            target = struct.unpack_from("<Q", data, base)[0]
+            start, repeat, skip = struct.unpack_from("<IHH", data, base + 8)
+            patterns.append({
+                "target": decode_resolved_symbol_target(target),
+                "start_vm_offset": start,
+                "repeat_count": repeat,
+                "skip_count": skip,
+            })
+        return {"patterns": patterns}
+    if t == 24:
+        if n != 4:
+            raise ClosureFormatError("imageOverride payload must be 4 bytes")
+        return {"image_num": struct.unpack_from("<I", data, p)[0]}
+    if t == 27:
+        count = require_multiple(8, attr.name)
+        targets = []
+        for i in range(count):
+            raw = struct.unpack_from("<Q", data, p + i * 8)[0]
+            targets.append(decode_resolved_symbol_target(raw))
+        return {"targets": targets}
+    if t == 29:
+        if n != 8:
+            raise ClosureFormatError("chainedStartsOffset payload must be 8 bytes")
+        return {"offset": struct.unpack_from("<Q", data, p)[0]}
+    if t == 30:
+        if n < 24:
+            raise ClosureFormatError("objcFixups payload is shorter than its fixed header")
+        cursor, end = p, p + n
+        target = struct.unpack_from("<Q", data, cursor)[0]
+        cursor += 8
+        objc_info_offset = struct.unpack_from("<Q", data, cursor)[0]
+        cursor += 8
+        protocol_count, selector_count = struct.unpack_from("<II", data, cursor)
+        cursor += 8
+        if protocol_count > MAX_RECORDS or selector_count > MAX_RECORDS:
+            raise ClosureFormatError("objcFixups count exceeds safety limit")
+        protocol_bytes = protocol_count * 8
+        selector_bytes = selector_count * 4
+        if protocol_bytes + selector_bytes > end - cursor:
+            raise ClosureFormatError("objcFixups protocol/selector arrays exceed payload")
+        protocols = []
+        for i in range(protocol_count):
+            raw = struct.unpack_from("<Q", data, cursor + i * 8)[0]
+            protocols.append({
+                "start_vm_offset": raw & ((1 << 40) - 1),
+                "skip_count": (raw >> 40) & 0xFF,
+                "repeat_count": (raw >> 48) & 0xFFFF,
+            })
+        cursor += protocol_bytes
+        selectors = list(struct.unpack_from("<" + "I" * selector_count, data, cursor)) if selector_count else []
+        cursor += selector_bytes
+        result = {
+            "objc_protocol_class_target": decode_resolved_symbol_target(target),
+            "objc_image_info_vm_offset": objc_info_offset,
+            "protocol_isa_fixups": protocols,
+            "selector_reference_fixups_raw": selectors,
+        }
+        if cursor == end:
+            result["legacy_layout"] = True
+            return result
+        if end - cursor < 8:
+            raise ClosureFormatError("objcFixups optional count header is truncated")
+        stable_count, method_count = struct.unpack_from("<II", data, cursor)
+        cursor += 8
+        if stable_count > MAX_RECORDS or method_count > MAX_RECORDS:
+            raise ClosureFormatError("objcFixups optional count exceeds safety limit")
+        required = (stable_count + method_count) * 8
+        if required != end - cursor:
+            raise ClosureFormatError("objcFixups optional arrays do not match payload length")
+        stable = []
+        methods = []
+        for i in range(stable_count):
+            raw = struct.unpack_from("<Q", data, cursor + i * 8)[0]
+            stable.append({
+                "start_vm_offset": raw & ((1 << 40) - 1),
+                "skip_count": (raw >> 40) & 0xFF,
+                "repeat_count": (raw >> 48) & 0xFFFF,
+            })
+        cursor += stable_count * 8
+        for i in range(method_count):
+            raw = struct.unpack_from("<Q", data, cursor + i * 8)[0]
+            methods.append({
+                "start_vm_offset": raw & ((1 << 40) - 1),
+                "skip_count": (raw >> 40) & 0xFF,
+                "repeat_count": (raw >> 48) & 0xFFFF,
+            })
+        result["class_stable_swift_fixups"] = stable
+        result["method_list_fixups"] = methods
+        result["legacy_layout"] = False
+        return result
+    return None
+
+
 def _parse_image_record(data: bytes, start: int, end: int) -> dict[str, Any]:
     if start % 4:
         raise ClosureFormatError(f"image record at offset 0x{start:x} is not 4-byte aligned")
@@ -179,6 +360,23 @@ def _parse_image_record(data: bytes, start: int, end: int) -> dict[str, Any]:
                 })
             result["dependents"] = decoded
             item["decoded"] = decoded
+        decoded = _decode_image_attribute(data, attr)
+        if decoded is not None:
+            item["decoded"] = decoded
+            if attr.type_id == 12:
+                result["mapping_info"] = decoded
+            elif attr.type_id == 13:
+                result["disk_segments"] = decoded["segments"]
+            elif attr.type_id == 14:
+                result["cache_segments"] = decoded["segments"]
+            elif attr.type_id == 20:
+                result["rebase_fixups"] = decoded["patterns"]
+            elif attr.type_id == 21:
+                result["bind_fixups"] = decoded["patterns"]
+            elif attr.type_id == 27:
+                result["chained_fixup_targets"] = decoded["targets"]
+            elif attr.type_id == 30:
+                result["objc_fixups"] = decoded
         result["attributes"].append(item)
 
     if not image_flags_seen:

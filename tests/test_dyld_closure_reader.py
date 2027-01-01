@@ -183,5 +183,6 @@ class DyldClosureReaderTests(unittest.TestCase):
             parse_launch_closure(bytearray())
 
 
+
 if __name__ == "__main__":
     unittest.main()

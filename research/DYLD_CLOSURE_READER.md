@@ -43,3 +43,20 @@ For each Image it decodes `imageFlags`, NUL-terminated `pathWithHash`
 entries, and packed `dependents` records. Unknown image attributes remain
 opaque. The parser does not apply fixups, resolve dependency names, or prove
 that dyld-852.2 is the exact ABI used by iOS 14.3 build 18C66.
+
+
+## Image metadata and fixup records
+
+The Image reader now decodes additional fixed-layout records described in
+dyld-852.2 \`Closure.h\` and consumed by \`Closure.cpp\`: mappingInfo,
+disk/cache segments, initializer/terminator offset arrays, rebase and bind
+patterns, chained-fixup targets, and the variable-length objcFixups record.
+For bitfield records it reports raw semantic fields only; it does not apply
+fixups or infer runtime addresses. objcFixups parsing validates count-derived
+bounds and accepts both the legacy layout and the extended Swift/method-list
+layout shown by this source snapshot. Selector-reference entries are kept raw
+because the source defines a union of chain-start offset and packed chain entry,
+whose interpretation depends on the surrounding runtime algorithm.
+
+These decoders remain comparative dyld-852.2 work. They are not yet validated
+against the exact dyld binary or closure files from iOS 14.3 build 18C66.
