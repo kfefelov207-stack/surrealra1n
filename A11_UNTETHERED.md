@@ -19,7 +19,7 @@ The following points were checked against the complete `surrealra1n.sh` at tag `
 - iOS 14.3 iBSS/iBEC restore patching: `prepatch_ibssibec_fr()` is at lines 2102-2161. The iPhone X IPSW URL is selected at lines 2114-2115. The code decrypts iBSS/iBEC, patches them with iBoot64Patcher, applies the `-n` NVRAM patch, and repackages IMG4.
 - Important restore limitation: `restore_with_blobs()` explicitly rejects iPhone10,3/iPhone10,6 at lines 2192-2195 with “iPhone X is not supported yet.” This path cannot be treated as an available iPhone X restore implementation.
 - Existing tethered boot: `just_boot()` is at lines 3367-3425. For iPhone10* it runs `dfu_helper_a11`, `pwn_device`, then sends `iBSS.img4` using `irecovery -f` and exits at lines 3402-3405. That is explicitly host-assisted and is not untethered.
-- Boot-file generation: `prepare_boot_files()` is at lines 3427-3514. For iPhone10* it applies an additional iBSS patch with `iBoot64Patcher ... -l -b "-v"` at lines 3473-3475. It packages iBSS/iBEC, DeviceTree, and Kernelcache for the later tethered boot.
+- Boot-file generation: `prepare_boot_files()` is at lines 3427-3514. For iPhone10* it applies an additional iBSS patch with `iBoot64Patcher ... -l -b "-v"` at lines 3473-3475. This is not evidence of persistence after power loss.
 - The script contains no function named `local_boot_patch()` or `get_unlock_nvram_patch()` in this tag.
 
 ## Engineering conclusions
@@ -28,12 +28,15 @@ The following points were checked against the complete `surrealra1n.sh` at tag `
 2. The current boot-file pipeline only prepares artifacts for that host-assisted path. The extra `-l` iBSS patch is not evidence of persistence after power loss.
 3. The restore-with-blobs route is explicitly blocked for iPhone X in this version. Do not use it as the foundation for the target device without implementing and validating a separate restore path.
 4. A12/A13 Liter8 and donor-restore code is not an A11 implementation and must not be transplanted by renaming functions.
+5. Fugu14 provides a concrete persistence research lead: its README says the untether may theoretically be portable to arm64, but its released code is arm64e-specific. The exact A11 porting blockers are documented in [research/FUGU14_A11_PORT.md](research/FUGU14_A11_PORT.md). This is a hypothesis to investigate, not proof of compatibility.
 
 ## Work items
 
 - [x] Map the v2.2.3 iPhone X identification, pwn, restore-patch, boot-file, and just-boot paths.
-- [ ] Determine a technically valid A11 persistence mechanism for iOS 14.3 and the exact boot-chain stage it modifies.
-- [ ] Verify required exploit primitives, offsets, image formats, and signing constraints for iPhone10,6 / 18C66.
+- [x] Identify and inspect a published iOS 14 persistence implementation with an explicit arm64 portability note (Fugu14).
+- [ ] Determine whether Fugu14's DYLD-closure persistence mechanism can be separated from its arm64e-specific exploit chain on A11.
+- [ ] Identify A11-compatible primitives and validate all iPhone10,6 / 18C66 offsets.
+- [ ] Build a non-destructive A11 compatibility probe.
 - [ ] Design an A11-specific implementation isolated from A12/A13 code.
 - [ ] Add fail-closed checks for unsupported devices/builds.
 - [ ] Validate with separate restore, normal reboot, and cold-boot tests.
