@@ -12,7 +12,7 @@ import json
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional, Union
 
 
 class ValidationError(ValueError):
@@ -26,8 +26,8 @@ class Descriptor:
     kind: str
     fixup: str = "none"
     alignment: int = 1
-    pac_key: str | None = None
-    target: str | None = None
+    pac_key: Optional[str] = None
+    target: Optional[str] = None
 
     @classmethod
     def from_mapping(cls, value: dict[str, Any]) -> "Descriptor":
@@ -57,7 +57,7 @@ _POINTER_KINDS = {
 
 
 def validate_descriptors(
-    descriptors: list[Descriptor | dict[str, Any]],
+    descriptors: list[Union[Descriptor, dict[str, Any]]],
     pool_size: int,
     policy: str = "arm64-prototype",
 ) -> list[str]:
@@ -127,7 +127,7 @@ def validate_descriptors(
     return warnings
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path, help="JSON file with pool_size and descriptors")
     args = parser.parse_args(argv)
