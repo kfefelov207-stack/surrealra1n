@@ -28,6 +28,12 @@ Fugu14 is a persistence research lead, not a ready-made A11 implementation. Its 
 
 The deeper source audit is in [research/FUGU14_A11_PORT.md](research/FUGU14_A11_PORT.md). It identifies three separate compatibility surfaces: the arm64e kernel/PAC/PPL exploit, the DYLD closure and Objective-C payload, and the system-modifying persistence installer.
 
+## Exact firmware and shared-cache analysis
+
+The target firmware identity and a read-only acquisition/extraction plan are documented in [research/IOS143_DYLD_CACHE.md](research/IOS143_DYLD_CACHE.md). The exact iPhone10,6 / 18C66 IPSW SHA-256 is recorded there so a version-only or wrong-device cache cannot silently be treated as evidence.
+
+The next analysis must use the arm64 shared cache for iPhone10,6, then validate the closure and Objective-C assumptions against the exact runtime. A successful extraction is not itself a compatibility result.
+
 ## Engineering conclusions
 
 1. Existing A11 boot remains host-assisted.
@@ -41,7 +47,9 @@ The deeper source audit is in [research/FUGU14_A11_PORT.md](research/FUGU14_A11_
 - [x] Map the v2.2.3 iPhone X identification, pwn, restore-patch, boot-file, and just-boot paths.
 - [x] Inspect Fugu14's documented arm64 portability note.
 - [x] Audit the Fugu14 kernel-offset, closure-generation, and persistence-installer source paths.
-- [ ] Obtain exact iPhone10,6 / 18C66 dyld shared cache and system binaries.
+- [x] Identify the exact iPhone10,6 / 18C66 IPSW and record its digest.
+- [x] Document a device/architecture-specific shared-cache acquisition and read-only inspection plan.
+- [ ] Obtain and inspect the exact iPhone10,6 / 18C66 dyld shared cache and system binaries.
 - [ ] Verify DYLD closure format and Objective-C payload assumptions on arm64.
 - [ ] Identify an A11 privilege provider independently of Fugu14's PAC/PPL exploit.
 - [ ] Build a read-only compatibility report.
@@ -50,4 +58,4 @@ The deeper source audit is in [research/FUGU14_A11_PORT.md](research/FUGU14_A11_
 
 ## Status
 
-Research and architecture stage. No untethered implementation exists in this branch. Do not use this branch to restore or boot a device.
+Research and architecture stage. No untethered implementation exists in this branch. The exact firmware identity is known, but its shared cache has not yet been analyzed. Do not use this branch to restore or boot a device.
