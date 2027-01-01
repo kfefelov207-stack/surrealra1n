@@ -10,8 +10,7 @@ from tools.dyld_closure_reader import (
 
 
 def typed(record_type, payload):
-    if len(payload) & 3:
-        raise ValueError("test payload must be four-byte aligned")
+    payload += b"\\0" * ((-len(payload)) & 3)
     return struct.pack("<I", (len(payload) << 8) | record_type) + payload
 
 

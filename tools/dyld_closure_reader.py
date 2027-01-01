@@ -235,6 +235,7 @@ def parse_image_array(data: bytes, payload_offset: int, payload_length: int) -> 
         relative_end = relative_offset + image["size"]
         if relative_end > payload_length:
             raise ClosureFormatError(f"ImageArray image {index} extends past payload")
+        image["offset"] = relative_offset
         image["array_index"] = index
         if not has_roots:
             expected = first_image_num + index
