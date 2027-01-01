@@ -1,0 +1,79 @@
+# A11 closure payload pointer-field classification
+
+Target under investigation: iPhone10,6 / A11 / arm64 / iOS 14.3 (18C66).
+Reference source is pinned to Fugu14 commit 7cba721b6d62555dd0c0b47416ee103ee112576e.
+
+This document classifies pointer fields in the actual Fugu14 fake-object and invocation construction paths. It is a source audit, not a claim that the resulting payload is valid on iOS 14.3 arm64.
+
+## Classification
+
+| Field / construction site | Current Fugu14 encoding | Meaning inferred from source | A11 port status |
+|---|---|---|---|
+| FakeInvocation offset 0 | PAC DA via `.class()` | Objective-C class reference (NSInvocation / NSBlockInvocation) | ABI-sensitive; must verify class-pointer representation on target runtime |
+| FakeInvocation offsets 8, 16, 24 | ordinary bind | argument storage, return storage, method signature object references | Candidate ordinary pointer fields; target runtime validation required |
+| FakeInvocation offsets 32–64 | zero-filled ordinary values | container, replacement slot, signedTarget, signedSelector, magic | Semantics are exploit-specific; do not infer that zero initialization makes them safe |
+| Fake argument storage | ordinary bind for most arguments | argument values, including object/selector/function-like values depending on call site | Mixed semantic types; caller-aware classification required |
+| Fake argument storage, index 2 when argument 1 is selector `invokeUsingIMP:` | PAC IA | IMP/function pointer passed to invocation path | Explicit authenticated function-pointer dependency |
+| Fake NSArray offset 0 | PAC DA via `.class()` | Objective-C class reference `__NSArrayI` | ABI-sensitive |
+| Fake NSMethodSignature offset 0 | PAC DA via `.class()` | Objective-C class reference | ABI-sensitive |
+| Fake NSString offset 0 | PAC DA via `.class()` | Objective-C class reference `__NSCFString` | ABI-sensitive |
+| Fake NSString offset 8 | ordinary bind to constants 0x10000078c / 0x100000788 | Runtime-specific object metadata / pointer-like value | Unknown; must resolve against exact target runtime |
+| ROPInvocation offset 0 | PAC DA via `.class()` | Objective-C class reference `NSBlockInvocation` | ABI-sensitive |
+| ROPInvocation selected slot | ordinary `ResolvedSymbolTarget` bind | ROP target placed into invocation object's internal layout | Do not assume ordinary pointer is accepted by A11 Objective-C runtime |
+| Closure object-to-object references | ordinary bind | references to allocations inside synthetic closure image | Candidate ordinary data pointers |
+| Selector references | ordinary bind / shared-cache target | Objective-C selector references | Candidate ordinary pointer representation; selector ABI and cache mapping still need validation |
+| MainEntry and GOT replacement targets | ordinary closure targets | code/data targets redirected by exploit | Control-flow-sensitive; ordinary encoding does not establish runtime acceptability |
+
+## Source evidence
+
+### FakeInvocation and argument storage
+
+Pinned source:
+https://github.com/LinusHenze/Fugu14/blob/7cba721b6d62555dd0c0b47416ee103ee112576e/arm/shared/ClosurePwn/Sources/ClosurePwn/FakeObjects.swift
+
+- `FakeInvocation.toMemoryObject` constructs the class field with `.class(offset: 0, className: cls)`.
+- Its argument storage, return storage, and signature references are ordinary descriptors.
+- `getArgumentStorage` normally emits ordinary descriptors. It conditionally emits an IA-authenticated descriptor only when argument 1 is selector `invokeUsingIMP:` and argument 2 is then treated as the IMP.
+- `FakeArray`, `FakeMethodSignature`, and `FakeNSString` also create class fields through `.class()`.
+
+The conditional IMP case is important: argument storage is not safely classifiable by array position alone. The meaning depends on the invocation selector and call path.
+
+### ROP invocation
+
+Pinned source:
+https://github.com/LinusHenze/Fugu14/blob/7cba721b6d62555dd0c0b47416ee103ee112576e/arm/shared/ClosurePwn/Sources/ClosurePwn/PwnClosure.swift#L712-L749
+
+- ROPInvocation uses a PAC-authenticated class descriptor.
+- The selected ROP slot is populated with `ropTarget` as an ordinary `ResolvedSymbolTarget`.
+- The target is written into an internal NSBlockInvocation-shaped object. The source comments identify nearby fields as `signedTarget` and `signedSelector`, so this must not be interpreted as proof that an unsigned pointer is accepted by the A11 runtime. The exploit's object-layout assumptions need separate verification.
+
+### Serializer behavior
+
+Pinned source:
+https://github.com/LinusHenze/Fugu14/blob/7cba721b6d62555dd0c0b47416ee103ee112576e/arm/shared/ClosurePwn/Sources/ClosurePwn/DyldClosure/ClosureMemoryPool.swift
+
+- The no-PAC path emits ordinary bind fixup patterns and returns.
+- If any PAC descriptor exists, the serializer builds authenticated chained fixups and sets pointer format to `DYLD_CHAINED_PTR_ARM64E`.
+- The class helper hardcodes DA authentication with diversity 0x6ae1 and address diversity enabled.
+- The implementation therefore couples fake-object construction to the arm64e authenticated-fixup path.
+
+## Porting rules derived from this audit
+
+1. Preserve semantic field types in the port. A generic `ResolvedSymbolTarget` is insufficient to decide whether a field is an object pointer, selector, IMP, code target, integer, or serialized metadata.
+2. Keep the existing arm64e behavior untouched. Add a separate arm64 backend rather than changing the meaning of the existing PAC descriptors.
+3. In the first arm64 backend, reject PAC-required fields explicitly. Do not silently drop PAC metadata.
+4. Treat Objective-C class references and invocation internal fields as unresolved until checked against the exact iOS 14.3 target runtime.
+5. Ordinary binds are candidates only for fields whose runtime contract is established; they are not automatically safe merely because the serializer can encode them.
+6. Add validation for bounds, 8-byte alignment where required by the source layout, duplicate offsets, overlapping writes, and unresolved field semantics before emitting any closure.
+7. Do not generate or install a persistence closure from this audit. No device-side changes are authorized by these findings.
+
+## Next implementation milestone
+
+Build a standalone, read-only descriptor validator with explicit field kinds and an arm64 policy that fails closed on:
+- PAC-authenticated descriptors;
+- IMP/function pointers without an established arm64 representation;
+- Objective-C class pointers whose target representation has not been validated;
+- unknown invocation-internal fields;
+- duplicate or overlapping writes.
+
+Only after the validator can classify the complete generated payload should a separate arm64 serializer be implemented and tested against exact iOS 14.3 closure data.
